@@ -1,9 +1,16 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Building2, LayoutDashboard, MonitorSmartphone, RefreshCw, Users, Wifi, WifiOff } from 'lucide-react';
 import { getConnectionMode, getState } from './api/client';
 import ManagerDashboard from './pages/manager/ManagerDashboard';
 import EmployeeHUD from './pages/kiosk_staff/EmployeeHUD';
 import GuestKiosk from './pages/kiosk_staff/GuestKiosk';
+import {
+  BranchProvider,
+  deriveLoadStatus,
+  getNowServingRemainingMins,
+  queueClearTime,
+  useBranchStore,
+} from './pages/kiosk_staff/branchStore';
 
 const ROUTES = [
   { path: '/manager', label: 'Manager Cockpit', icon: LayoutDashboard },
@@ -17,11 +24,75 @@ function normalizeRoute(pathname) {
   return '/manager';
 }
 
-export default function App() {
+function AppShell() {
+  const { storeState, nowMs } = useBranchStore();
   const [route, setRoute] = useState(() => normalizeRoute(window.location.pathname));
   const [branchState, setBranchState] = useState(null);
   const [connectionMode, setConnectionMode] = useState('live-backend');
   const [loading, setLoading] = useState(true);
+
+  const syncedBranchState = useMemo(() => {
+    if (!branchState) return null;
+    const counters = (storeState.counters || []).map((c) => {
+      const queueCount = c.tokens.length;
+      const avgWait = Math.round(
+        queueClearTime(c) + getNowServingRemainingMins(storeState.nowServing?.[c.id], nowMs)
+      );
+      return {
+        id: c.id,
+        name: c.name,
+        role: c.role,
+        staff_name: c.staff,
+        staff_id: c.staffId,
+        queue_count: queueCount,
+        avg_wait_mins: avgWait,
+        status: deriveLoadStatus(queueCount),
+      };
+    });
+
+    const totalInQueue = counters.reduce((s, c) => s + c.queue_count, 0);
+    const avgWaitMins =
+      counters.length > 0
+        ? Math.round(counters.reduce((s, c) => s + c.avg_wait_mins, 0) / counters.length)
+        : 0;
+    const slaBreachCount = counters.filter((c) => c.avg_wait_mins >= 15).length;
+
+    const syncedRoster = (branchState.staff_roster || []).map((r) => {
+      const counterMatch = (storeState.counters || []).find((c) => c.staffId === r.staff_id);
+      return counterMatch
+        ? { ...r, current_role: counterMatch.role, assigned_counter: counterMatch.id }
+        : r;
+    });
+
+    const syncedTokens = (storeState.counters || []).flatMap((c) =>
+      (c.tokens || []).map((t) => ({
+        token_id: t.id,
+        guest_name: t.name,
+        segment: t.segment,
+        intent: t.service,
+        is_digital_eligible: false,
+        assigned_counter: c.id,
+        wait_mins: Math.round(queueClearTime(c)),
+        status: 'Waiting',
+        rag_staff_brief: t.ragStaffBrief,
+      }))
+    );
+
+    return {
+      ...branchState,
+      counters,
+      staff_roster: syncedRoster,
+      tokens: syncedTokens,
+      kpis: {
+        ...(branchState.kpis || {}),
+        avg_wait_mins: avgWaitMins,
+        total_in_queue: totalInQueue,
+        digital_deflected_count: storeState.deflectedToday,
+        active_staff_count: counters.filter((c, i) => storeState.counters[i]?.status === 'available').length,
+        sla_breach_count: slaBreachCount,
+      },
+    };
+  }, [branchState, storeState, nowMs]);
 
   const refreshState = useCallback(async () => {
     const data = await getState();
@@ -114,18 +185,26 @@ export default function App() {
       </header>
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
-        {loading || !branchState ? (
+        {loading || !syncedBranchState ? (
           <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-500">
             Loading synchronized branch state...
           </div>
         ) : route === '/manager' ? (
-          <ManagerDashboard state={branchState} onStateUpdate={setBranchState} />
+          <ManagerDashboard state={syncedBranchState} onStateUpdate={setBranchState} />
         ) : route === '/staff' ? (
-          <EmployeeHUD state={branchState} onStateUpdate={setBranchState} />
+          <EmployeeHUD state={syncedBranchState} onStateUpdate={setBranchState} />
         ) : (
-          <GuestKiosk state={branchState} onStateUpdate={refreshState} />
+          <GuestKiosk state={syncedBranchState} onStateUpdate={refreshState} />
         )}
       </main>
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <BranchProvider>
+      <AppShell />
+    </BranchProvider>
   );
 }

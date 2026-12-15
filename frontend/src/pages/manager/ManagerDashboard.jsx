@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { AlertTriangle, CheckCircle2, Clock, Sparkles, TrendingUp, Users } from 'lucide-react';
+import { AlertTriangle, BellRing, CheckCircle2, Clock, Sparkles, TrendingUp, Users, X } from 'lucide-react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { reassignStaff, simulateScenario } from '../../api/client';
+import { useBranchStore } from '../kiosk_staff/branchStore';
 
 const SCENARIOS = [
   { id: 'normal', label: 'Normal Day' },
@@ -13,7 +14,9 @@ const SCENARIOS = [
 ];
 
 export default function ManagerDashboard({ state, onStateUpdate }) {
+  const { storeState, dispatch } = useBranchStore();
   const [busy, setBusy] = useState(false);
+  const alerts = storeState?.alerts || [];
 
   const handleScenario = async (scenario) => {
     setBusy(true);
@@ -29,6 +32,14 @@ export default function ManagerDashboard({ state, onStateUpdate }) {
       new_role: rec.target_role,
       new_counter: rec.target_counter,
       rec_id: rec.rec_id,
+    });
+    dispatch({
+      type: 'REASSIGN_STAFF',
+      payload: {
+        staffId: rec.staff_id,
+        newRole: rec.target_role,
+        newCounter: rec.target_counter,
+      },
     });
     onStateUpdate(updated);
     setBusy(false);
@@ -79,6 +90,39 @@ export default function ManagerDashboard({ state, onStateUpdate }) {
         <KpiCard label="Active Staff" value={state.kpis.active_staff_count} icon={CheckCircle2} />
         <KpiCard label="SLA Breaches" value={state.kpis.sla_breach_count} icon={AlertTriangle} />
       </div>
+
+      {/* Staff Help Alerts (from Employee HUD) */}
+      {alerts.length > 0 && (
+        <div className="bg-rose-50 border-2 border-rose-300 rounded-2xl p-4 space-y-2.5 shadow-sm">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-rose-900 flex items-center gap-2">
+              <BellRing className="h-4 w-4 text-rose-600 animate-pulse" />
+              Live Staff Help Alerts ({alerts.length})
+            </h3>
+          </div>
+          <div className="space-y-2">
+            {alerts.map((al) => (
+              <div
+                key={al.id}
+                className="bg-white border border-rose-200 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3"
+              >
+                <div className="text-xs text-slate-800">
+                  <span className="font-bold text-rose-700">[{al.createdAt}] </span>
+                  {al.message}
+                </div>
+                <button
+                  type="button"
+                  aria-label="Dismiss alert"
+                  onClick={() => dispatch({ type: 'DISMISS_ALERT', payload: { alertId: al.id } })}
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Counter Heatmap & AI Recommendations */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

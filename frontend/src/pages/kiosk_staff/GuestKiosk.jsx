@@ -43,6 +43,19 @@ import {
 } from 'lucide-react';
 import { askKiosk, getConnectionMode } from '../../api/client';
 import {
+  chooseBestAvailableCounter,
+  expectedFinishTime,
+  fastTrackSavedMins,
+  formatClockTime,
+  getNowServingRemainingMins,
+  queueClearTime,
+  sortTokensByPriority,
+  totalFor,
+  useBranchStore,
+  waitFor,
+} from './branchStore';
+import { getServiceMinutes } from './serviceTimes';
+import {
   buildFallbackKioskResponse,
   KIOSK_LANGUAGES,
   KIOSK_UI_STRINGS,
@@ -127,9 +140,30 @@ function waitMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function getPreferredRoleFromQuery(queryText = '', segment = 'Retail') {
+  const q = queryText.toLowerCase();
+  if (q.includes('loan') || q.includes('mortgage')) {
+    return segment === 'Priority' ? 'RM' : 'Loan Officer';
+  }
+  if (q.includes('sme') || q.includes('gst') || q.includes('rtgs') || q.includes('fd') || q.includes('wealth')) {
+    return 'RM';
+  }
+  if (q.includes('cash') || q.includes('withdraw') || q.includes('deposit') || q.includes('pension')) {
+    return 'Teller';
+  }
+  return 'CSO';
+}
+
 function getRetrievedDocChips(queryText = '') {
   const q = queryText.toLowerCase();
-  if (q.includes('balance') || q.includes('mini') || q.includes('statement') || q.includes('passbook') || q.includes('pin') || q.includes('upi')) {
+  if (
+    q.includes('balance') ||
+    q.includes('mini') ||
+    q.includes('statement') ||
+    q.includes('passbook') ||
+    q.includes('pin') ||
+    q.includes('upi')
+  ) {
     return ['bank_sop.md', 'Digital Self-Service SOP', 'Green PIN & Kiosk Rules'];
   }
   if (q.includes('loan')) {
@@ -371,18 +405,21 @@ function ResultLanguageSwitcher({ language, onSelectLanguage, isTranslating, lab
 }
 
 export default function GuestKiosk({ state, onStateUpdate }) {
+  const { storeState, dispatch, nowMs } = useBranchStore();
+
   const [guestName, setGuestName] = useState('Ananya Sharma');
   const [segment, setSegment] = useState('Retail');
   const [language, setLanguage] = useState('English');
   const [query, setQuery] = useState('');
   const [submittedQuery, setSubmittedQuery] = useState('');
   const [response, setResponse] = useState(null);
+  const [routedMeta, setRoutedMeta] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [translatingOnly, setTranslatingOnly] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [activeStepIdx, setActiveStepIdx] = useState(0);
 
-  // Pipeline tracker state
+  // English-only pipeline tracker state
   const [trackerVisible, setTrackerVisible] = useState(false);
   const [trackerCollapsed, setTrackerCollapsed] = useState(false);
   const [pipelineSteps, setPipelineSteps] = useState(createInitialPipelineSteps);
@@ -390,8 +427,9 @@ export default function GuestKiosk({ state, onStateUpdate }) {
   const [usedFallbackBadge, setUsedFallbackBadge] = useState(false);
 
   const runIdRef = useRef(0);
-  const deflectedCount = state?.kpis?.digital_deflected_count ?? 0;
+  const deflectedCount = storeState.deflectedToday;
   const ui = KIOSK_UI_STRINGS[language] || KIOSK_UI_STRINGS.English;
+  const currentLangObj = KIOSK_LANGUAGES.find((l) => l.code === language) || KIOSK_LANGUAGES[0];
 
   useEffect(() => {
     setActiveStepIdx(0);
@@ -429,6 +467,7 @@ export default function GuestKiosk({ state, onStateUpdate }) {
     setSubmitting(true);
     setErrorMsg('');
     setResponse(null);
+    setRoutedMeta(null);
     setSubmittedQuery(q);
     setTrackerVisible(true);
     setTrackerCollapsed(false);
@@ -446,19 +485,37 @@ export default function GuestKiosk({ state, onStateUpdate }) {
       if (runIdRef.current !== runId) return;
 
       // Step 2: RAG: searching bank knowledge base
-      await runSequentialStep(runId, 1, 510);
+      await runSequentialStep(runId, 1, 500);
       if (runIdRef.current !== runId) return;
 
       // Step 3: RAG: retrieving matching policies and procedures
       const matchedDocs = getRetrievedDocChips(q);
       await runSequentialStep(runId, 2, async () => {
-        await waitMs(560);
+        await waitMs(540);
         updateStepAt(2, { docs: matchedDocs });
       });
       if (runIdRef.current !== runId) return;
 
-      // Step 4: Analysing customer segment and live counter load
-      await runSequentialStep(runId, 3, 450);
+      // Step 4: Analysing customer segment and live counter load (reads live store)
+      let liveLoadSummary = null;
+      await runSequentialStep(runId, 3, async () => {
+        const preferredRole = getPreferredRoleFromQuery(q, segment);
+        const bestCounter = chooseBestAvailableCounter(storeState.counters, preferredRole);
+        const estService = getServiceMinutes(q, bestCounter?.avgServiceMins || 3);
+        const currentWait = bestCounter
+          ? Math.round(
+              queueClearTime(bestCounter) +
+                getNowServingRemainingMins(storeState.nowServing?.[bestCounter.id], Date.now())
+            )
+          : 0;
+        liveLoadSummary = {
+          preferredRole,
+          bestCounterId: bestCounter?.id || 'C-2',
+          estService,
+          currentWait,
+        };
+        await waitMs(460);
+      });
       if (runIdRef.current !== runId) return;
 
       // Step 5: Deciding best route: self-service or counter
@@ -495,7 +552,95 @@ export default function GuestKiosk({ state, onStateUpdate }) {
 
       if (runIdRef.current !== runId) return;
 
-      // Step 6: Translating to your language (skipped if English)
+      // Sync outcome with shared live store
+      if (apiResponse.is_digital_eligible) {
+        dispatch({ type: 'INCREMENT_DEFLECTED' });
+      } else {
+        const preferredRole = liveLoadSummary?.preferredRole || getPreferredRoleFromQuery(q, segment);
+        const chosenCounter = chooseBestAvailableCounter(storeState.counters, preferredRole);
+        const assignedCounterId = chosenCounter?.id || apiResponse.token_assigned?.assigned_counter || 'C-2';
+        const tokenId = `T-${storeState.nextTokenSeq}`;
+        const estServiceMins = getServiceMinutes(q, chosenCounter?.avgServiceMins || 3);
+        const ragBrief = stripInstructionFromBrief(
+          apiResponse.token_assigned?.rag_staff_brief ||
+            `${segment} guest ${guestName.trim() || 'Walk-in Guest'}: "${q}". Verified documents ready.`
+        );
+
+        dispatch({
+          type: 'ROUTE_KIOSK_COUNTER',
+          payload: {
+            name: guestName.trim() || 'Walk-in Guest',
+            segment,
+            service: q,
+            ragStaffBrief: ragBrief,
+            preferredRole,
+            forcedTokenId: tokenId,
+          },
+        });
+
+        // Compute immediate fallback snapshot in case token is later completed
+        const simulatedToken = {
+          id: tokenId,
+          name: guestName.trim() || 'Walk-in Guest',
+          segment,
+          service: q,
+          serviceMins: estServiceMins,
+          createdAt: Date.now(),
+        };
+        const targetCounterObj = storeState.counters.find((c) => c.id === assignedCounterId) || chosenCounter;
+        const simulatedCounter = targetCounterObj
+          ? {
+              ...targetCounterObj,
+              tokens: sortTokensByPriority([...targetCounterObj.tokens, simulatedToken]),
+            }
+          : null;
+
+        const nowSnap = Date.now();
+        const sortedAfter = simulatedCounter ? sortTokensByPriority(simulatedCounter.tokens) : [];
+        const aheadIdx = sortedAfter.findIndex((t) => t.id === tokenId);
+        const waitVal = simulatedCounter
+          ? Math.round(waitFor(simulatedToken, simulatedCounter, storeState.nowServing?.[assignedCounterId], nowSnap))
+          : apiResponse.token_assigned?.wait_mins || 5;
+        const totalVal = simulatedCounter
+          ? Math.round(totalFor(simulatedToken, simulatedCounter, storeState.nowServing?.[assignedCounterId], nowSnap))
+          : waitVal + estServiceMins;
+        const doneClock = simulatedCounter
+          ? expectedFinishTime(simulatedToken, simulatedCounter, storeState.nowServing?.[assignedCounterId], nowSnap)
+          : formatClockTime(nowSnap + totalVal * 60000);
+        const savedVal = simulatedCounter ? fastTrackSavedMins(simulatedToken, simulatedCounter) : 0;
+
+        apiResponse = {
+          ...apiResponse,
+          redirect_channel: targetCounterObj
+            ? `${targetCounterObj.name} (${targetCounterObj.role})`
+            : apiResponse.redirect_channel,
+          token_assigned: {
+            ...(apiResponse.token_assigned || {}),
+            token_id: tokenId,
+            guest_name: guestName.trim() || 'Walk-in Guest',
+            segment,
+            intent: apiResponse.token_assigned?.intent || q,
+            is_digital_eligible: false,
+            assigned_counter: assignedCounterId,
+            wait_mins: waitVal,
+            status: 'Waiting',
+            rag_staff_brief: ragBrief,
+          },
+        };
+
+        setRoutedMeta({
+          tokenId,
+          counterId: assignedCounterId,
+          guestsAhead: Math.max(0, aheadIdx),
+          waitMins: waitVal,
+          serviceMins: Math.round(estServiceMins),
+          totalMins: totalVal,
+          expectedDone: doneClock,
+          savedMins: savedVal,
+        });
+      }
+
+      // Step 6: Translating output to <selected language name>; skipped when English
       if (currentLang.code === 'English') {
         updateStepAt(5, { status: 'skipped', elapsedSec: null });
       } else {
@@ -504,7 +649,7 @@ export default function GuestKiosk({ state, onStateUpdate }) {
       }
 
       // Step 7: AI analysis complete, preparing output
-      await runSequentialStep(runId, 6, 410);
+      await runSequentialStep(runId, 6, 400);
       if (runIdRef.current !== runId) return;
 
       const totalSec = Math.max(0.5, (performance.now() - pipelineStart) / 1000);
@@ -541,7 +686,7 @@ export default function GuestKiosk({ state, onStateUpdate }) {
       updateStepAt(5, { status: 'skipped', elapsedSec: null });
     } else {
       updateStepAt(5, { status: 'running' });
-      await waitMs(420);
+      await waitMs(400);
       const elapsed = Math.max(0.1, (performance.now() - step6Start) / 1000);
       updateStepAt(5, { status: 'done', elapsedSec: elapsed.toFixed(1) });
     }
@@ -553,6 +698,7 @@ export default function GuestKiosk({ state, onStateUpdate }) {
     setQuery('');
     setSubmittedQuery('');
     setResponse(null);
+    setRoutedMeta(null);
     setErrorMsg('');
     setActiveStepIdx(0);
     setTrackerVisible(false);
@@ -565,12 +711,57 @@ export default function GuestKiosk({ state, onStateUpdate }) {
   };
 
   const token = response?.token_assigned;
-  const matchedCounter = token
-    ? (state?.counters || []).find((c) => c.id === token.assigned_counter)
-    : null;
+
+  // Live time estimates synced from shared store (recomputes whenever queue or 30s clock changes)
+  const liveTokenTimeInfo = useMemo(() => {
+    if (!token) return null;
+    for (const c of storeState.counters) {
+      const sorted = sortTokensByPriority(c.tokens);
+      const idx = sorted.findIndex((t) => t.id === token.token_id);
+      if (idx >= 0) {
+        const liveTok = sorted[idx];
+        const serving = storeState.nowServing?.[c.id];
+        const w = Math.round(waitFor(liveTok, c, serving, nowMs));
+        const tot = Math.round(totalFor(liveTok, c, serving, nowMs));
+        const done = expectedFinishTime(liveTok, c, serving, nowMs);
+        const saved = fastTrackSavedMins(liveTok, c);
+        return {
+          tokenId: liveTok.id,
+          counterId: c.id,
+          counterObj: c,
+          guestsAhead: idx,
+          waitMins: w,
+          serviceMins: Math.round(liveTok.serviceMins),
+          totalMins: tot,
+          expectedDone: done,
+          savedMins: saved,
+        };
+      }
+    }
+    if (routedMeta) {
+      const cObj = storeState.counters.find((c) => c.id === routedMeta.counterId);
+      return { ...routedMeta, counterObj: cObj };
+    }
+    return null;
+  }, [token, storeState.counters, storeState.nowServing, nowMs, routedMeta]);
+
+  const matchedCounter =
+    liveTokenTimeInfo?.counterObj ||
+    (token ? storeState.counters.find((c) => c.id === token.assigned_counter) : null);
   const activeSegmentMeta = SEGMENTS.find((s) => s.value === (token?.segment || segment)) || SEGMENTS[0];
 
-  // Resolve translated outcome while keeping English entries untouched
+  // English-only pipeline labels (Part 1 requirement)
+  const englishPipelineLabels = [
+    'Understanding your request',
+    'RAG: searching bank knowledge base',
+    'RAG: retrieving matching policies and procedures',
+    'Analysing customer segment and live counter load',
+    'Deciding best route: self-service or counter',
+    `Translating output to ${currentLangObj.englishName}`,
+    'AI analysis complete, preparing output',
+  ];
+
+  // Result card text translated only on the final card
   const displayOutcome = useMemo(() => {
     if (!response) return null;
     if (language === 'English') {
@@ -655,7 +846,9 @@ export default function GuestKiosk({ state, onStateUpdate }) {
             <Zap className="h-5 w-5 text-emerald-300" />
           </div>
           <div>
-            <div className="text-xl font-bold leading-none text-white">{deflectedCount}</div>
+            <div className="text-xl font-bold leading-none text-white tabular-nums transition-all duration-300">
+              {deflectedCount}
+            </div>
             <div className="text-xs text-emerald-200 mt-1">Guests Deflected Today</div>
           </div>
         </div>
@@ -717,7 +910,7 @@ export default function GuestKiosk({ state, onStateUpdate }) {
         <div className="space-y-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
             <Globe className="h-3.5 w-3.5 text-indigo-600" />
-            {ui.preferredLanguage}
+            Preferred Language
           </span>
           <div className="flex flex-wrap gap-2">
             {KIOSK_LANGUAGES.map((lang) => {
@@ -827,7 +1020,7 @@ export default function GuestKiosk({ state, onStateUpdate }) {
         )}
       </div>
 
-      {/* Processing Pipeline Tracker (Expanded during analysis, Thin Bar when complete) */}
+      {/* Processing Pipeline Tracker — ALWAYS ENGLISH */}
       {trackerVisible && (
         <div className="bg-white rounded-2xl border border-indigo-200 shadow-sm overflow-hidden transition-all">
           {trackerCollapsed ? (
@@ -835,11 +1028,11 @@ export default function GuestKiosk({ state, onStateUpdate }) {
               <div className="flex flex-wrap items-center gap-2.5">
                 <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700">
                   <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                  {ui.analysedIn} {totalElapsedSec}s ✓
+                  Analysed in {totalElapsedSec}s ✓
                 </span>
                 {usedFallbackBadge && (
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                    <WifiOff className="h-3 w-3" /> {ui.mockFallback}
+                    <WifiOff className="h-3 w-3" /> Mock Fallback
                   </span>
                 )}
               </div>
@@ -849,7 +1042,7 @@ export default function GuestKiosk({ state, onStateUpdate }) {
                 onClick={() => setTrackerCollapsed(false)}
                 className="text-xs font-semibold text-indigo-700 hover:text-indigo-900 inline-flex items-center gap-1"
               >
-                <span>{ui.workingTitle}</span>
+                <span>AI is working on your request</span>
                 <ChevronDown className="h-3.5 w-3.5" />
               </button>
             </div>
@@ -862,7 +1055,7 @@ export default function GuestKiosk({ state, onStateUpdate }) {
                   </div>
                   <div>
                     <h3 className="text-sm sm:text-base font-bold text-slate-900">
-                      {ui.workingTitle}
+                      AI is working on your request
                     </h3>
                     <p className="text-[11px] text-slate-500 truncate max-w-md">
                       “{submittedQuery || query}”
@@ -884,7 +1077,7 @@ export default function GuestKiosk({ state, onStateUpdate }) {
               <div className="space-y-2.5">
                 {pipelineSteps.map((step, idx) => {
                   const StepIcon = PIPELINE_STEP_ICONS[idx];
-                  const label = ui.pipelineSteps[idx];
+                  const label = englishPipelineLabels[idx];
                   const isRunning = step.status === 'running';
                   const isDone = step.status === 'done';
                   const isSkipped = step.status === 'skipped';
@@ -938,14 +1131,14 @@ export default function GuestKiosk({ state, onStateUpdate }) {
                             <Loader2 className="h-4 w-4 text-indigo-600 animate-spin" />
                           )}
                           {isDone && (
-                            <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700">
+                            <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 tabular-nums">
                               <span>{step.elapsedSec}s</span>
                               <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                             </span>
                           )}
                           {isSkipped && (
                             <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-200/70 text-slate-600">
-                              {ui.skipped}
+                              Skipped
                             </span>
                           )}
                           {isError && (
@@ -1028,7 +1221,6 @@ export default function GuestKiosk({ state, onStateUpdate }) {
               </div>
             </div>
 
-            {/* Horizontal Stepper (Vertical on Mobile) */}
             <div className="rounded-2xl bg-white/85 border border-emerald-200/80 p-4 sm:p-5 shadow-sm">
               <div className="flex flex-col md:flex-row md:items-start gap-3 md:gap-2">
                 {redirectSteps.map((step, idx) => {
@@ -1086,7 +1278,6 @@ export default function GuestKiosk({ state, onStateUpdate }) {
                   );
                 })}
 
-                {/* Final Node: Done */}
                 <div
                   style={{ animationDelay: `${redirectSteps.length * 120}ms` }}
                   className="kiosk-step-reveal flex md:flex-col items-center md:text-center gap-3 md:gap-2.5 p-2.5 shrink-0"
@@ -1099,7 +1290,6 @@ export default function GuestKiosk({ state, onStateUpdate }) {
               </div>
             </div>
 
-            {/* CSS Phone Mockup + QR Card Side-by-Side */}
             <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-center pt-1">
               <div className="md:col-span-7 flex flex-col sm:flex-row items-center gap-4 bg-white/80 border border-emerald-200/80 rounded-2xl p-4 shadow-sm">
                 <CssPhoneMockup
@@ -1124,18 +1314,25 @@ export default function GuestKiosk({ state, onStateUpdate }) {
             </div>
           </div>
 
-          <div className="flex items-center justify-between pt-2 border-t border-emerald-200/70">
-            <span className="text-xs text-emerald-800 font-medium flex items-center gap-1.5">
-              <ShieldCheck className="h-4 w-4 text-emerald-600" />
-              {ui.noTokenNeeded}
-            </span>
-            <button
-              type="button"
-              onClick={handleReset}
-              className="text-xs font-semibold text-emerald-700 hover:text-emerald-900 flex items-center gap-1"
-            >
-              <RotateCcw className="h-3.5 w-3.5" /> {ui.newRequest}
-            </button>
+          <div className="space-y-2.5 pt-2 border-t border-emerald-200/70">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs text-emerald-800 font-medium flex items-center gap-1.5">
+                <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                {ui.noTokenNeeded}
+              </span>
+              <button
+                type="button"
+                onClick={handleReset}
+                className="text-xs font-semibold text-emerald-700 hover:text-emerald-900 flex items-center gap-1 shrink-0"
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> {ui.newRequest}
+              </button>
+            </div>
+            {/* Part 3: Self-service time summary at very bottom */}
+            <div className="flex items-center gap-2 rounded-xl bg-emerald-100/70 border border-emerald-200 px-3.5 py-2 text-xs font-semibold text-emerald-900">
+              <Clock className="h-4 w-4 text-emerald-700 shrink-0" />
+              <span>{ui.selfServiceTimeSummary}</span>
+            </div>
           </div>
         </div>
       )}
@@ -1196,7 +1393,7 @@ export default function GuestKiosk({ state, onStateUpdate }) {
                 {ui.tokenNumber}
               </div>
               <div className="text-4xl font-black tracking-tight text-indigo-700 mt-1">
-                {token.token_id}
+                {liveTokenTimeInfo?.tokenId || token.token_id}
               </div>
               <div className="text-xs text-slate-500 mt-1">Status: {token.status}</div>
             </div>
@@ -1210,7 +1407,7 @@ export default function GuestKiosk({ state, onStateUpdate }) {
                   {matchedCounter?.name || token.assigned_counter}
                 </span>
                 <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 text-xs font-bold">
-                  {token.assigned_counter}
+                  {liveTokenTimeInfo?.counterId || token.assigned_counter}
                 </span>
               </div>
               <div className="text-xs font-medium text-indigo-700 mt-1">
@@ -1224,13 +1421,19 @@ export default function GuestKiosk({ state, onStateUpdate }) {
               <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 flex items-center justify-center sm:justify-start gap-1">
                 <Clock className="h-3.5 w-3.5 text-indigo-500" /> {ui.estimatedWait}
               </div>
-              <div className="text-3xl font-extrabold text-slate-900 mt-1">
-                ~{token.wait_mins}{' '}
-                <span className="text-base font-semibold text-slate-500">{ui.mins}</span>
+              <div className="text-3xl font-extrabold text-slate-900 mt-1 tabular-nums transition-all duration-300">
+                {(liveTokenTimeInfo?.waitMins ?? token.wait_mins) === 0 ? (
+                  ui.noWait
+                ) : (
+                  <>
+                    ~{liveTokenTimeInfo?.waitMins ?? token.wait_mins}{' '}
+                    <span className="text-base font-semibold text-slate-500">{ui.mins}</span>
+                  </>
+                )}
               </div>
               <div className="text-xs text-slate-500 mt-1">
-                {matchedCounter?.staff_name
-                  ? `Officer: ${matchedCounter.staff_name}`
+                {matchedCounter?.staff
+                  ? `Officer: ${matchedCounter.staff}`
                   : 'Optimized live queue'}
               </div>
             </div>
@@ -1268,7 +1471,7 @@ export default function GuestKiosk({ state, onStateUpdate }) {
                 <div>
                   <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-800">
                     <FileCheck2 className="h-4 w-4 text-emerald-600" />
-                    {ui.staffBriefSynced} {token.assigned_counter}
+                    {ui.staffBriefSynced} {liveTokenTimeInfo?.counterId || token.assigned_counter}
                   </div>
                   <p className="text-xs text-emerald-900/80 mt-1">{ui.staffBriefDesc}</p>
                 </div>
@@ -1291,6 +1494,79 @@ export default function GuestKiosk({ state, onStateUpdate }) {
                 <RotateCcw className="h-3.5 w-3.5" /> {ui.serveNextGuest}
               </button>
             </div>
+
+            {/* Part 3: Counter Time Summary Box at the very bottom */}
+            {liveTokenTimeInfo && (
+              <div className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-4 space-y-3">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-center sm:text-left">
+                  <div className="bg-white rounded-xl border border-indigo-100 px-3 py-2">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      {ui.timeSummaryTokenNo}
+                    </div>
+                    <div className="text-sm font-extrabold text-indigo-700 mt-0.5 tabular-nums">
+                      {liveTokenTimeInfo.tokenId}
+                    </div>
+                  </div>
+
+                  <div className="bg-white rounded-xl border border-indigo-100 px-3 py-2">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      {ui.timeSummaryGuestsAhead}
+                    </div>
+                    <div className="text-sm font-extrabold text-slate-900 mt-0.5 tabular-nums">
+                      {liveTokenTimeInfo.guestsAhead}
+                    </div>
+                  </div>
+
+                  <div className="bg-white rounded-xl border border-indigo-100 px-3 py-2">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      {ui.timeSummaryEstWait}
+                    </div>
+                    <div className="text-sm font-extrabold text-slate-900 mt-0.5 tabular-nums">
+                      {liveTokenTimeInfo.waitMins === 0
+                        ? ui.noWait
+                        : `~${liveTokenTimeInfo.waitMins} ${ui.minUnit}`}
+                    </div>
+                  </div>
+
+                  <div className="bg-white rounded-xl border border-indigo-100 px-3 py-2">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      {ui.timeSummaryEstService}
+                    </div>
+                    <div className="text-sm font-extrabold text-slate-900 mt-0.5 tabular-nums">
+                      ~{liveTokenTimeInfo.serviceMins} {ui.minUnit}
+                    </div>
+                  </div>
+
+                  <div className="bg-white rounded-xl border border-indigo-100 px-3 py-2">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      {ui.timeSummaryTotalTime}
+                    </div>
+                    <div className="text-sm font-extrabold text-indigo-800 mt-0.5 tabular-nums">
+                      ~{liveTokenTimeInfo.totalMins} {ui.minUnit}
+                    </div>
+                  </div>
+
+                  <div className="bg-white rounded-xl border border-indigo-100 px-3 py-2">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      {ui.timeSummaryExpectedDone}
+                    </div>
+                    <div className="text-sm font-extrabold text-emerald-700 mt-0.5 tabular-nums">
+                      {liveTokenTimeInfo.expectedDone}
+                    </div>
+                  </div>
+                </div>
+
+                {(token.segment === 'Priority' || token.segment === 'Senior') && (
+                  <div className="flex items-center gap-2 text-xs font-bold text-amber-900 bg-amber-100/80 border border-amber-300 rounded-xl px-3 py-1.5">
+                    <Crown className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+                    <span>
+                      {ui.fastTrackApplied}, ~{Math.max(1, liveTokenTimeInfo.savedMins)} {ui.minUnit}{' '}
+                      {ui.savedLabel}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
