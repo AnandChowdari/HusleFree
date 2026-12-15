@@ -1,0 +1,22 @@
+# Antigravity Workspace Rules — Intelligent Branch Service Load & CX Optimizer
+
+Every Antigravity agent working in this repository MUST follow these rules strictly:
+
+1. **Read Context First:**
+   Always read `PROBLEM_AND_SOLUTION.md` and `CONTEXT.md` before writing or modifying any code.
+
+2. **Freeze the API Contract:**
+   NEVER change, rename, or remove any endpoint path, HTTP method, or JSON field name defined in `CONTEXT.md`.
+
+3. **Strict Teammate Folder Isolation (Zero Merge Conflicts):**
+   Only create or modify files inside your assigned teammate folder:
+   - **Yuvaraj** (`feat/manager-ui`): `frontend/src/pages/manager/`
+   - **Revanth** (`feat/kiosk-staff-ui`): `frontend/src/pages/kiosk_staff/`
+   - **Anand** (`feat/ml-rag`): `ai_engine/`
+   - **Nikhilesh** (`feat/data-backend`): `data/` and `backend/`
+
+   Do NOT edit shared root files (`CONTEXT.md`, `PROBLEM_AND_SOLUTION.md`, `README.md`), `frontend/src/App.jsx`, or `frontend/src/api/client.js` unless explicitly agreed upon by the entire team.
+
+4. **Graceful Hackathon Resilience:**
+   - Python ML/RAG code must never crash if external LLM API keys are missing; always maintain a deterministic fallback.
+   - Frontend components must handle loading states, empty states, and backend-offline mock states cleanly via `frontend/src/api/client.js`.
