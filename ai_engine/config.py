@@ -14,7 +14,13 @@ AI_DIR = Path(__file__).resolve().parent
 DATA_DIR = ROOT_DIR / "data"
 
 # Teammate-owned inputs (Nikhilesh). When missing, ai_engine uses synthetic data.
-REAL_DATASET_PATH = DATA_DIR / "branch_queue_data.csv"
+# First existing file wins: the team's multi-branch dataset, then the single-branch one.
+DATASET_CANDIDATES = [DATA_DIR / "branch_queue_data2.csv", DATA_DIR / "branch_queue_data.csv"]
+REAL_DATASET_PATH = next((p for p in DATASET_CANDIDATES if p.exists()), DATASET_CANDIDATES[-1])
+VISIT_LOG_PATH = DATA_DIR / "visit_log.csv"
+FEEDBACK_PATH = DATA_DIR / "feedback.csv"
+STAFF_ROSTER_PATH = DATA_DIR / "staff_roster.csv"
+PROFILE_PATH = AI_DIR / "ml" / "data_profile.json"
 SOP_PATH = DATA_DIR / "bank_sop.md"
 
 # ai_engine-owned artifacts.

@@ -1,0 +1,57 @@
+{
+  "sources": [
+    "visit_log.csv",
+    "feedback.csv",
+    "staff_roster.csv"
+  ],
+  "service_min_by_role": {
+    "CSO": 11.3,
+    "Loan Officer": 17.5,
+    "RM": 21.1,
+    "Teller": 8.4
+  },
+  "throughput_per_desk_hour": 4.7,
+  "walkaway_rate": {
+    "CSO": {
+      "0-10": 0.0,
+      "10-20": 0.082,
+      "20-30": 0.348,
+      "30+": 0.479
+    },
+    "Loan Officer": {
+      "0-10": 0.0,
+      "10-20": 0.076,
+      "20-30": 0.316,
+      "30+": 0.452
+    },
+    "RM": {
+      "0-10": 0.0,
+      "10-20": 0.116,
+      "20-30": 0.453,
+      "30+": 0.628
+    },
+    "Teller": {
+      "0-10": 0.0,
+      "10-20": 0.082,
+      "20-30": 0.382,
+      "30+": 0.615
+    }
+  },
+  "digital_eligible_share": {
+    "account_kyc": 0.312,
+    "advisory_sme": 0.046,
+    "cash": 0.089,
+    "loan": 0.03,
+    "pension": 0.108
+  },
+  "complaint_topics": {
+    "wait_time": 0.91,
+    "staff_behavior": 0.028,
+    "document_confusion": 0.028
+  },
+  "avg_rating": 3.32,
+  "unplanned_leave_rate": {
+    "normal": 0.052,
+    "peak": 0.074
+  }
+}

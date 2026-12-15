@@ -34,7 +34,12 @@ CORE_FEATURES = [
     "active_staff_count",
     "digital_deflection_rate",
 ]
-OPTIONAL_FEATURES = ["is_upi_outage", "staff_on_leave"]
+OPTIONAL_FEATURES = ["is_upi_outage", "staff_on_leave", "branch_type_code"]
+BRANCH_TYPE_CODE = {"rural": 0, "semi_urban": 1, "urban": 2}
+# Live role name -> dataset column suffix (queue_<x>, staff_<x>, avg_wait_<x>).
+ROLE_DATA_KEY = {"Teller": "teller", "CSO": "cso", "Loan Officer": "loan_officer", "RM": "rm"}
+ROLE_CODE = {"Teller": 0, "CSO": 1, "Loan Officer": 2, "RM": 3}
+ROLE_WAIT_FEATURES = ["role_code", "queue", "staff", "phase_code", "hour", "is_lunch_window", "is_post_holiday", "is_upi_outage", "branch_type_code"]
 FEATURES = CORE_FEATURES + OPTIONAL_FEATURES
 TARGETS = ["hourly_footfall", "avg_wait_mins"]
 
@@ -125,6 +130,7 @@ class BranchContext:
     desk_staff: int
     total_queue: int
     deflection_rate: float
+    branch_type_code: int = 2
     counters: List[Dict[str, Any]] = field(default_factory=list)
     roster: List[Dict[str, Any]] = field(default_factory=list)
     tokens: List[Dict[str, Any]] = field(default_factory=list)
@@ -188,7 +194,16 @@ def build_context(state: Dict[str, Any]) -> BranchContext:
         rate = min(rate, 0.12)
 
     branch = state.get("branch_info") or {}
+    btype = str(branch.get("branch_type") or "").lower()
+    if btype:
+        btype_code = 0 if "rural" in btype else 1 if "semi" in btype else 2
+    else:
+        # No explicit type: infer from size. Team dataset averages: rural 4.1, semi-urban 7.4,
+        # urban 10.7 desk staff. The 4-desk demo branch is modelled with semi-urban demand
+        # (rural demand would never show a surge; urban demand would swamp 4 desks all day).
+        btype_code = 0 if desk_staff <= 3 else 1 if desk_staff <= 6 else 2
     return BranchContext(
+        branch_type_code=btype_code,
         phase_code=phase,
         phase_label=label,
         modifiers=modifiers,
@@ -212,8 +227,19 @@ def feature_row(ctx: BranchContext, hour: int) -> Dict[str, float]:
         "hour": float(hour),
         "is_lunch_window": float(lunch),
         "is_post_holiday": float(ctx.post_holiday),
-        "active_staff_count": float(ctx.desk_staff + 1),  # + Floor Greeter, matches dataset
+        "active_staff_count": float(ctx.desk_staff),  # effective desk staff (excl. Floor Greeter)
         "digital_deflection_rate": float(ctx.deflection_rate),
         "is_upi_outage": float(ctx.upi_outage),
         "staff_on_leave": float(ctx.staff_leave),
+        "branch_type_code": float(ctx.branch_type_code),
     }
+
+
+def role_wait_row(ctx: BranchContext, role: str, queue: int, staff: int, hour: int) -> List[float]:
+    lunch = 1.0 if (ctx.lunch_stagger or hour in (13, 14)) and hour in (13, 14) else 0.0
+    values = {
+        "role_code": ROLE_CODE.get(role, 1), "queue": queue, "staff": staff, "phase_code": ctx.phase_code,
+        "hour": hour, "is_lunch_window": lunch, "is_post_holiday": float(ctx.post_holiday),
+        "is_upi_outage": float(ctx.upi_outage), "branch_type_code": ctx.branch_type_code,
+    }
+    return [float(values[f]) for f in ROLE_WAIT_FEATURES]

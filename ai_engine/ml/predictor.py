@@ -26,6 +26,7 @@ from .features import (
     feature_row,
     format_slot,
     lunch_overlap,
+    role_wait_row,
 )
 from .synthetic_data import expected_footfall
 
@@ -108,10 +109,16 @@ def _forecast_hours(ctx: BranchContext) -> List[int]:
     return [start + i for i in range(4)]
 
 
-def _capacity(ctx: BranchContext, hour: int) -> float:
+def _throughput(artifact: Optional[Dict[str, Any]]) -> float:
+    """Guests one desk serves per hour: measured from visit_log when available."""
+    value = ((artifact or {}).get("profile") or {}).get("throughput_per_desk_hour")
+    return float(value) if value else DESK_THROUGHPUT_PER_HOUR
+
+
+def _capacity(ctx: BranchContext, hour: int, throughput: float = DESK_THROUGHPUT_PER_HOUR) -> float:
     drop = LUNCH_STAGGER_CAPACITY_DROP if ctx.lunch_stagger else LUNCH_CAPACITY_DROP
     lunch = lunch_overlap(hour)
-    return ctx.desk_staff * DESK_THROUGHPUT_PER_HOUR * (1.0 - drop * lunch)
+    return ctx.desk_staff * throughput * (1.0 - drop * lunch)
 
 
 def build_forecast(ctx: BranchContext, artifact: Optional[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], str]:
@@ -130,7 +137,7 @@ def build_forecast(ctx: BranchContext, artifact: Optional[Dict[str, Any]]) -> Tu
             {
                 "time_slot": format_slot(hour),
                 "predicted_footfall": int(max(1, round(footfall))),
-                "baseline_capacity": int(max(1, round(_capacity(ctx, hour)))),
+                "baseline_capacity": int(max(1, round(_capacity(ctx, hour, _throughput(artifact))))),
             }
         )
     return forecast, engine
@@ -203,12 +210,35 @@ def _donor_score(ctx: BranchContext, staff: Dict[str, Any], target_role: str) ->
     return score
 
 
+def _projected_wait(ctx: BranchContext, role: str, queue: int, wait: int, artifact: Optional[Dict[str, Any]]) -> Tuple[int, str]:
+    """Wait after adding a second staff member to the counter. Uses the role-wait model's relative effect."""
+    model = (artifact or {}).get("role_wait_model")
+    if model is not None:
+        try:
+            hour = min(16, max(9, int(ctx.now_hour)))
+            one, two = model.predict([role_wait_row(ctx, role, queue, 1, hour), role_wait_row(ctx, role, queue, 2, hour)])
+            if one > 0.5 and two < one:
+                return int(max(3, min(wait, round(wait * two / one)))), "model"
+        except Exception:
+            pass
+    return max(4, round(wait * 0.55)), "rule"
+
+
+def _walkaway_note(role: str, wait: int, artifact: Optional[Dict[str, Any]]) -> str:
+    rates = (((artifact or {}).get("profile") or {}).get("walkaway_rate") or {}).get(role) or {}
+    bucket = "0-10" if wait < 10 else "10-20" if wait < 20 else "20-30" if wait < 30 else "30+"
+    rate = rates.get(bucket)
+    if rate and rate >= 0.05:
+        return f"; visit history shows {round(rate * 100)}% of {role} customers walk away at {bucket}m waits"
+    return ""
+
+
 def _cause_phrase(ctx: BranchContext) -> str:
     mods = ctx.modifier_phrase()
     return f"{ctx.phase_short}{' + ' + mods if mods else ''}"
 
 
-def _reassign_recs(ctx: BranchContext, forecast: List[Dict[str, Any]], used: set) -> List[Dict[str, Any]]:
+def _reassign_recs(ctx: BranchContext, forecast: List[Dict[str, Any]], used: set, artifact: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     recs = []
     targets = sorted(
         [c for c in ctx.counters if c.get("role") != "Floor Greeter" and _is_overloaded(c)],
@@ -231,7 +261,7 @@ def _reassign_recs(ctx: BranchContext, forecast: List[Dict[str, Any]], used: set
         used.add(donor["staff_id"])
         home = _counter(ctx, donor.get("assigned_counter", "")) or {}
         q, w = int(target.get("queue_count", 0)), int(target.get("avg_wait_mins", 0))
-        projected = max(4, round(w * 0.55))  # same absorption model the backend applies
+        projected, _how = _projected_wait(ctx, role, q, w, artifact)
         sla = _sla_risk_tokens(ctx, target.get("id"))
         severity = "High" if (w >= OVERLOAD_WAIT or q >= 8 or sla) else "Medium"
         reason = (
@@ -243,6 +273,7 @@ def _reassign_recs(ctx: BranchContext, forecast: List[Dict[str, Any]], used: set
             reason += f" and protects {len(sla)} {sla[0].get('segment')} guest(s) near their 10m SLA"
         if peak:
             reason += f"; forecast peaks at {peak['predicted_footfall']} vs capacity {peak['baseline_capacity']} at {peak['time_slot']}"
+        reason += _walkaway_note(role, w, artifact)
         recs.append(
             {
                 "rec_id": _rec_id("REASSIGN", donor["staff_id"], target.get("id")),
@@ -368,14 +399,14 @@ def _approval_block_rec(ctx: BranchContext, used: set) -> Optional[Dict[str, Any
     }
 
 
-def build_recommendations(ctx: BranchContext, forecast: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def build_recommendations(ctx: BranchContext, forecast: List[Dict[str, Any]], artifact: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     used: set = set()
     recs: List[Dict[str, Any]] = []
     if ctx.upi_outage:
         outage = _deflect_rec(ctx, forecast, used)
         if outage:
             recs.append(outage)
-    recs.extend(_reassign_recs(ctx, forecast, used))
+    recs.extend(_reassign_recs(ctx, forecast, used, artifact))
     for builder in (lambda: _approval_block_rec(ctx, used), lambda: _deflect_rec(ctx, forecast, used)):
         rec = builder()
         if rec and all(r["rec_id"] != rec["rec_id"] for r in recs):
@@ -408,7 +439,7 @@ def predict_branch_load(state_dict: Dict[str, Any]) -> Dict[str, Any]:
         ctx = build_context(state_dict)
         artifact = _load_artifact()
         forecast, engine = build_forecast(ctx, artifact)
-        recs = build_recommendations(ctx, forecast)
+        recs = build_recommendations(ctx, forecast, artifact)
         meta = {
             "engine": engine,
             "phase_code": ctx.phase_code,
@@ -420,6 +451,7 @@ def predict_branch_load(state_dict: Dict[str, Any]) -> Dict[str, Any]:
                 model=artifact.get("model_name"),
                 data_source=artifact.get("data_source"),
                 metrics=artifact.get("metrics"),
+                role_wait_metrics=artifact.get("role_wait_metrics"),
             )
         elif _MODEL_CACHE.get("error"):
             meta["model_error"] = _MODEL_CACHE["error"]
