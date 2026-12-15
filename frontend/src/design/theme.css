@@ -1,0 +1,54 @@
+/* Design system base + motion (see /DESIGN.md). Import once in main.jsx, after index.css. */
+
+@layer base {
+  html { -webkit-font-smoothing: antialiased; }
+  body { @apply bg-canvas text-slate-600 font-sans; }
+  h1, h2, h3 { @apply text-ink-900 font-semibold tracking-tight; }
+  :focus-visible { outline: 2px solid #14B8A6; outline-offset: 2px; border-radius: 8px; }
+  ::selection { background: #CCFBF1; }
+}
+
+@layer components {
+  .card { @apply bg-white border border-line rounded-2xl shadow-card; }
+  .card-hover { @apply transition duration-150 ease-out hover:-translate-y-0.5 hover:shadow-lift; }
+  .eyebrow { @apply text-xs font-medium uppercase tracking-[0.06em] text-slate-400; }
+  .num { font-variant-numeric: tabular-nums; }
+  .chip { @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium; }
+  .divider { @apply border-t border-line; }
+  .scroll-thin { scrollbar-width: thin; scrollbar-color: #CBD5E1 transparent; }
+  .ticket-edge {
+    background-image: radial-gradient(circle at 10px 0, transparent 9px, #fff 9.5px);
+    background-size: 20px 100%;
+  }
+}
+
+/* ---- motion ---- */
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes flash { 0% { box-shadow: 0 0 0 0 rgba(20,184,166,.55); } 100% { box-shadow: 0 0 0 14px rgba(20,184,166,0); } }
+@keyframes pulse-danger {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(244,63,94,.0), 0 1px 2px rgba(15,23,42,.04); }
+  50% { box-shadow: 0 0 0 6px rgba(244,63,94,.12), 0 4px 16px rgba(244,63,94,.12); }
+}
+@keyframes slide-down { from { opacity: 0; transform: translateY(-12px); } to { opacity: 1; transform: none; } }
+@keyframes shake { 0%,100% { transform: rotate(0); } 20% { transform: rotate(-14deg); } 40% { transform: rotate(12deg); } 60% { transform: rotate(-8deg); } 80% { transform: rotate(4deg); } }
+@keyframes shimmer { 100% { transform: translateX(100%); } }
+@keyframes dot { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+@keyframes grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+.animate-rise { animation: rise 320ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.animate-flash { animation: flash 900ms ease-out 1; }
+.animate-pulse-danger { animation: pulse-danger 2s ease-in-out infinite; }
+.animate-slide-down { animation: slide-down 280ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.animate-shake { animation: shake 400ms ease-in-out 1; transform-origin: top center; }
+.animate-grow { animation: grow 600ms cubic-bezier(0.16, 1, 0.3, 1) both; transform-origin: left; }
+.typing-dot { animation: dot 1.2s infinite ease-in-out; }
+.skeleton { position: relative; overflow: hidden; background: #EEF2F7; border-radius: 8px; }
+.skeleton::after {
+  content: ''; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,.7), transparent);
+  animation: shimmer 1.4s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
