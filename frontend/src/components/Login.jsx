@@ -15,7 +15,7 @@ export const DEMO_ACCOUNTS = [
   },
 ];
 
-export default function Login({ onLogin }) {
+export default function Login({ onLogin, onBack }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -47,9 +47,11 @@ export default function Login({ onLogin }) {
       <section className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-300/40">
         <div className="border-b border-slate-200 px-7 py-7 text-center">
           <p className="text-sm font-semibold text-indigo-600">BranchPulse AI</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">Sign in to your workspace</h1>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">
+            Staff Sign In
+          </h1>
           <p className="mt-2 text-sm text-slate-600">
-            Choose your role below, then sign in to open the correct dashboard.
+            Choose Manager or Employee below to sign in to your workspace.
           </p>
         </div>
 
@@ -116,6 +118,16 @@ export default function Login({ onLogin }) {
           >
             Sign in
           </button>
+
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+            >
+              Back to User Page
+            </button>
+          )}
         </form>
       </section>
     </main>

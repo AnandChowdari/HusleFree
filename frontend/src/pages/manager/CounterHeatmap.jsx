@@ -56,7 +56,7 @@ export default function CounterHeatmap({
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
           <h3 className="text-base font-bold text-slate-900">
-            Step 2 · Live Desks &amp; Staff
+            Service Counters &amp; Staff
           </h3>
           <p className="text-xs text-slate-500">
             See wait times at each desk. Click <span className="font-semibold text-slate-700">Reassign</span> to move a staff member manually.
@@ -91,7 +91,7 @@ export default function CounterHeatmap({
           No counters currently match this filter.
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           {visibleCounters.map((counter) => {
             const style = COUNTER_STATUS_STYLES[counter.status] || COUNTER_STATUS_STYLES.Normal;
             const isEditing = editingCounterId === counter.id;

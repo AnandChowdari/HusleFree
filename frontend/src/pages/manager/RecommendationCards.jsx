@@ -63,10 +63,10 @@ export default function RecommendationCards({
           </span>
           <div>
             <h3 className="text-base font-bold text-slate-900">
-              Step 1 · Suggested Fixes
+              Recommended Actions
             </h3>
             <p className="text-xs text-slate-500">
-              AI-recommended moves to clear bottlenecks in one click.
+              Suggested staffing moves to clear bottlenecks in one click.
             </p>
           </div>
         </div>

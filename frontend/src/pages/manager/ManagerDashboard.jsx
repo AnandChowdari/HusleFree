@@ -11,12 +11,13 @@ import ScenarioSimulatorBar from './ScenarioSimulatorBar';
 
 const VIEW_MODES = [
   { id: 'all', label: 'Full Overview', icon: LayoutGrid },
-  { id: 'operations', label: 'Actions & Desks', icon: ListChecks },
-  { id: 'forecast', label: 'Forecast & Priority Guests', icon: TrendingUp },
+  { id: 'analytics', label: 'Graphs & Calendar', icon: TrendingUp },
+  { id: 'operations', label: 'Actions & Counters', icon: ListChecks },
 ];
 
 export default function ManagerDashboard({ state, onStateUpdate }) {
   const [busy, setBusy] = useState(false);
+  const [selectedDate, setSelectedDate] = useState(null);
   const [activeScenarioId, setActiveScenarioId] = useState('salary_rush');
   const [viewMode, setViewMode] = useState('all');
   const [feedback, setFeedback] = useState(null);
@@ -31,16 +32,22 @@ export default function ManagerDashboard({ state, onStateUpdate }) {
     setFeedback({ message, tone });
   };
 
-  const handleScenario = async (scenarioId) => {
+  const handleDatePrediction = async (dateObj, scenarioId) => {
     setBusy(true);
+    setSelectedDate(dateObj);
     try {
       const updated = await simulateScenario(scenarioId);
       setActiveScenarioId(scenarioId);
       onStateUpdate(updated);
+      const formattedDate = dateObj.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      });
       const label = SCENARIOS.find((s) => s.id === scenarioId)?.shortLabel || scenarioId;
-      showFeedback(`Switched view to: ${label}`);
+      showFeedback(`Forecast updated for ${formattedDate} (${label}).`);
     } catch (err) {
-      showFeedback(`Could not switch scenario: ${err?.message || 'Unknown error'}`, 'error');
+      showFeedback(`Could not load forecast for selected date: ${err?.message || 'Unknown error'}`, 'error');
     } finally {
       setBusy(false);
     }
@@ -62,7 +69,7 @@ export default function ManagerDashboard({ state, onStateUpdate }) {
       });
       onStateUpdate(updated);
       showFeedback(
-        `Done: Moved ${staffName} to ${counterName} (${rec.target_counter}) as ${rec.target_role}.`,
+        `Updated: Moved ${staffName} to ${counterName} (${rec.target_counter}) as ${rec.target_role}.`,
       );
     } catch (err) {
       showFeedback(`Could not move staff: ${err?.message || 'Unknown error'}`, 'error');
@@ -88,32 +95,20 @@ export default function ManagerDashboard({ state, onStateUpdate }) {
       });
       onStateUpdate(updated);
       showFeedback(
-        `Done: Moved ${staffName} to ${counterName} (${new_counter}) as ${new_role}.`,
+        `Updated: Moved ${staffName} to ${counterName} (${new_counter}) as ${new_role}.`,
       );
     } catch (err) {
-      showFeedback(`Manual move failed: ${err?.message || 'Unknown error'}`, 'error');
+      showFeedback(`Manual reassignment failed: ${err?.message || 'Unknown error'}`, 'error');
     } finally {
       setBusy(false);
     }
   };
 
+  const showAnalytics = viewMode === 'all' || viewMode === 'analytics';
   const showOperations = viewMode === 'all' || viewMode === 'operations';
-  const showForecast = viewMode === 'all' || viewMode === 'forecast';
 
   return (
     <div className="space-y-5">
-      {/* Top Status Banner + Scenario Switcher */}
-      <ScenarioSimulatorBar
-        timelinePhase={state.timeline_phase}
-        activeModifiers={state.active_modifiers}
-        branchInfo={state.branch_info}
-        counters={state.counters}
-        kpis={state.kpis}
-        activeScenarioId={activeScenarioId}
-        busy={busy}
-        onSelectScenario={handleScenario}
-      />
-
       {/* Instant Action Confirmation Banner */}
       {feedback && (
         <div
@@ -143,11 +138,8 @@ export default function ManagerDashboard({ state, onStateUpdate }) {
         </div>
       )}
 
-      {/* Key Numbers at a Glance */}
-      <KpiStrip kpis={state.kpis} />
-
-      {/* Simple Section View Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+      {/* Section View Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="inline-flex flex-wrap items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-200 shadow-xs">
           {VIEW_MODES.map((mode) => {
             const Icon = mode.icon;
@@ -171,7 +163,36 @@ export default function ManagerDashboard({ state, onStateUpdate }) {
         </div>
       </div>
 
-      {/* Step 1 & Step 2: Suggested Fixes + Live Desks */}
+      {/* Top Row: Multiple Graphs on the Left (Up) + Small Calendar on the Right */}
+      {showAnalytics && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+          <div className="lg:col-span-8">
+            <FootfallForecastChart
+              forecast={state.forecast_4hr}
+              counters={state.counters}
+              kpis={state.kpis}
+            />
+          </div>
+          <div className="lg:col-span-4">
+            <ScenarioSimulatorBar
+              timelinePhase={state.timeline_phase}
+              activeModifiers={state.active_modifiers}
+              branchInfo={state.branch_info}
+              counters={state.counters}
+              kpis={state.kpis}
+              selectedDate={selectedDate}
+              activeScenarioId={activeScenarioId}
+              busy={busy}
+              onSelectDate={handleDatePrediction}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Key Metrics Summary */}
+      <KpiStrip kpis={state.kpis} />
+
+      {/* Recommended Actions, Service Counters & Priority Queue */}
       {showOperations && (
         <div className="space-y-5">
           <RecommendationCards
@@ -182,23 +203,18 @@ export default function ManagerDashboard({ state, onStateUpdate }) {
             onApproveRec={handleApproveRec}
           />
 
-          <CounterHeatmap
-            counters={state.counters}
-            staffRoster={state.staff_roster}
-            busy={busy}
-            onManualReassign={handleManualReassign}
-          />
-        </div>
-      )}
-
-      {/* Step 3: Next 4 Hours Forecast + Priority Customers */}
-      {showForecast && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          <div className="lg:col-span-7">
-            <FootfallForecastChart forecast={state.forecast_4hr} />
-          </div>
-          <div className="lg:col-span-5">
-            <PriorityQueuePeek tokens={state.tokens} counters={state.counters} />
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <div className="lg:col-span-8">
+              <CounterHeatmap
+                counters={state.counters}
+                staffRoster={state.staff_roster}
+                busy={busy}
+                onManualReassign={handleManualReassign}
+              />
+            </div>
+            <div className="lg:col-span-4">
+              <PriorityQueuePeek tokens={state.tokens} counters={state.counters} />
+            </div>
           </div>
         </div>
       )}
