@@ -1,23 +1,29 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Building2, LayoutDashboard, MonitorSmartphone, RefreshCw, Users, Wifi, WifiOff } from 'lucide-react';
+import { Building2, LogOut, RefreshCw, ShieldCheck, Users, Wifi, WifiOff } from 'lucide-react';
 import { getConnectionMode, getState } from './api/client';
 import ManagerDashboard from './pages/manager/ManagerDashboard';
 import EmployeeHUD from './pages/kiosk_staff/EmployeeHUD';
-import GuestKiosk from './pages/kiosk_staff/GuestKiosk';
+import Login from './components/Login';
 
-const ROUTES = [
-  { path: '/manager', label: 'Manager Cockpit', icon: LayoutDashboard },
-  { path: '/staff', label: 'Employee HUD', icon: Users },
-  { path: '/kiosk', label: 'Guest Kiosk', icon: MonitorSmartphone },
-];
+const SESSION_KEY = 'branchpulse-auth-session';
 
 function normalizeRoute(pathname) {
   if (pathname.startsWith('/staff')) return '/staff';
-  if (pathname.startsWith('/kiosk')) return '/kiosk';
-  return '/manager';
+  if (pathname.startsWith('/manager')) return '/manager';
+  return '/login';
+}
+
+function getStoredSession() {
+  try {
+    const session = JSON.parse(window.localStorage.getItem(SESSION_KEY));
+    return session?.role === 'manager' || session?.role === 'employee' ? session : null;
+  } catch {
+    return null;
+  }
 }
 
 export default function App() {
+  const [session, setSession] = useState(getStoredSession);
   const [route, setRoute] = useState(() => normalizeRoute(window.location.pathname));
   const [branchState, setBranchState] = useState(null);
   const [connectionMode, setConnectionMode] = useState('live-backend');
@@ -31,6 +37,11 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!session) {
+      setLoading(false);
+      return undefined;
+    }
+
     refreshState();
     const interval = setInterval(refreshState, 4000);
     const handlePop = () => setRoute(normalizeRoute(window.location.pathname));
@@ -39,12 +50,33 @@ export default function App() {
       clearInterval(interval);
       window.removeEventListener('popstate', handlePop);
     };
-  }, [refreshState]);
+  }, [refreshState, session]);
 
   const navigate = (path) => {
     window.history.pushState({}, '', path);
     setRoute(path);
   };
+
+  const handleLogin = (nextSession) => {
+    window.localStorage.setItem(SESSION_KEY, JSON.stringify(nextSession));
+    setSession(nextSession);
+    navigate(nextSession.role === 'manager' ? '/manager' : '/staff');
+  };
+
+  const handleLogout = () => {
+    window.localStorage.removeItem(SESSION_KEY);
+    setSession(null);
+    setBranchState(null);
+    setLoading(false);
+    navigate('/login');
+  };
+
+  if (!session) {
+    return <Login onLogin={handleLogin} />;
+  }
+
+  const allowedRoute = session.role === 'manager' ? '/manager' : '/staff';
+  const isAuthorizedRoute = route === allowedRoute;
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
@@ -64,27 +96,11 @@ export default function App() {
             </div>
           </div>
 
-          <nav className="flex items-center gap-1 bg-slate-800/80 p-1 rounded-xl">
-            {ROUTES.map(({ path, label, icon: Icon }) => {
-              const active = route === path;
-              return (
-                <button
-                  key={path}
-                  onClick={() => navigate(path)}
-                  className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition ${
-                    active
-                      ? 'bg-indigo-600 text-white shadow'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
-                  }`}
-                >
-                  <Icon className="h-4 w-4" />
-                  <span className="hidden sm:inline">{label}</span>
-                </button>
-              );
-            })}
-          </nav>
-
           <div className="flex items-center gap-2">
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-indigo-500/15 text-indigo-200 border border-indigo-500/30">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              {session.role === 'manager' ? 'Manager' : 'Employee'}
+            </span>
             <span
               className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${
                 connectionMode === 'live-backend'
@@ -109,21 +125,38 @@ export default function App() {
             >
               <RefreshCw className="h-4 w-4" />
             </button>
+            <button
+              onClick={handleLogout}
+              title="Sign out"
+              className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
           </div>
         </div>
       </header>
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
-        {loading || !branchState ? (
+        {!isAuthorizedRoute ? (
+          <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center">
+            <Users className="mx-auto h-8 w-8 text-indigo-600" />
+            <h2 className="mt-3 text-lg font-semibold text-slate-900">This page is restricted</h2>
+            <p className="mt-1 text-sm text-slate-500">Your account can access the {session.role === 'manager' ? 'Manager Cockpit' : 'Employee HUD'} only.</p>
+            <button
+              className="mt-5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+              onClick={() => navigate(allowedRoute)}
+            >
+              Open my workspace
+            </button>
+          </div>
+        ) : loading || !branchState ? (
           <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-500">
             Loading synchronized branch state...
           </div>
-        ) : route === '/manager' ? (
+        ) : session.role === 'manager' ? (
           <ManagerDashboard state={branchState} onStateUpdate={setBranchState} />
-        ) : route === '/staff' ? (
-          <EmployeeHUD state={branchState} onStateUpdate={setBranchState} />
         ) : (
-          <GuestKiosk state={branchState} onStateUpdate={refreshState} />
+          <EmployeeHUD state={branchState} onStateUpdate={setBranchState} />
         )}
       </main>
     </div>
