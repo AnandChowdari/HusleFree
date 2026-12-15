@@ -1,0 +1,89 @@
+{
+  "model_name": "GradientBoostingRegressor",
+  "features": [
+    "phase_code",
+    "hour",
+    "is_lunch_window",
+    "is_post_holiday",
+    "active_staff_count",
+    "digital_deflection_rate",
+    "is_upi_outage",
+    "staff_on_leave"
+  ],
+  "targets": [
+    "hourly_footfall",
+    "avg_wait_mins"
+  ],
+  "learned_optional_features": [
+    "is_upi_outage",
+    "staff_on_leave"
+  ],
+  "role_mix": {
+    "1": {
+      "Teller": 0.545,
+      "CSO": 0.2,
+      "Loan Officer": 0.104,
+      "RM": 0.151
+    },
+    "2": {
+      "Teller": 0.242,
+      "CSO": 0.501,
+      "Loan Officer": 0.104,
+      "RM": 0.153
+    },
+    "3": {
+      "Teller": 0.247,
+      "CSO": 0.2,
+      "Loan Officer": 0.303,
+      "RM": 0.25
+    },
+    "4": {
+      "Teller": 0.246,
+      "CSO": 0.199,
+      "Loan Officer": 0.104,
+      "RM": 0.451
+    },
+    "5": {
+      "Teller": 0.349,
+      "CSO": 0.253,
+      "Loan Officer": 0.201,
+      "RM": 0.197
+    }
+  },
+  "data_source": "data/branch_queue_data.csv",
+  "rows": 5000,
+  "metrics": {
+    "hourly_footfall": {
+      "r2": 0.9054,
+      "mae": 2.012
+    },
+    "avg_wait_mins": {
+      "r2": 0.8424,
+      "mae": 3.707
+    }
+  },
+  "trained_at": "2026-12-15 12:50:51",
+  "all_candidates": {
+    "RandomForestRegressor": {
+      "hourly_footfall": {
+        "r2": 0.8707,
+        "mae": 2.231
+      },
+      "avg_wait_mins": {
+        "r2": 0.7159,
+        "mae": 3.856
+      }
+    },
+    "GradientBoostingRegressor": {
+      "hourly_footfall": {
+        "r2": 0.9054,
+        "mae": 2.012
+      },
+      "avg_wait_mins": {
+        "r2": 0.8424,
+        "mae": 3.707
+      }
+    }
+  },
+  "train_seconds": 7.06
+}

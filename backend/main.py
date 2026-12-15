@@ -167,6 +167,28 @@ SCENARIOS: Dict[str, Dict[str, Any]] = {
     },
 }
 
+# Extra demo scenario: Days 1-5 surge with the Digital/UPI rails down (app users walk in).
+SCENARIOS["upi_outage"] = deepcopy(SCENARIOS["salary_rush"])
+SCENARIOS["upi_outage"].update({"active_modifiers": ["Digital/UPI Outage"], "digital_deflected_count": 9})
+for _c in SCENARIOS["upi_outage"]["counters"]:
+    if _c["id"] == "C-2":
+        _c.update({"queue_count": 6, "avg_wait_mins": 16, "status": "Overloaded"})
+
+VALID_ROLES = {"Teller", "CSO", "Loan Officer", "RM", "Floor Greeter"}
+VALID_SEGMENTS = {"Retail", "Priority", "Senior"}
+SEGMENT_PRIORITY = {"Senior": 0, "Priority": 1, "Retail": 2}
+STATUS_ORDER = {"In Service": 0, "Waiting": 1, "Completed": 2}
+
+
+def _sort_tokens(tokens: List[Dict[str, Any]]) -> None:
+    """In Service first, then Waiting by segment priority (Senior > Priority > Retail) and longest wait."""
+    tokens.sort(key=lambda t: (
+        STATUS_ORDER.get(t.get("status"), 3),
+        SEGMENT_PRIORITY.get(t.get("segment"), 2),
+        -int(t.get("wait_mins", 0)),
+    ))
+
+
 DEFAULT_ROSTER: List[Dict[str, Any]] = [
     {"staff_id": "EMP-01", "name": "Ravi Kumar", "primary_role": "Teller", "current_role": "Teller", "assigned_counter": "C-1", "skills": ["Teller", "CSO"]},
     {"staff_id": "EMP-02", "name": "Priya Nair", "primary_role": "CSO", "current_role": "CSO", "assigned_counter": "C-2", "skills": ["CSO", "Teller", "Loan Officer"]},
@@ -189,6 +211,7 @@ def _recalculate_derived_state(state: Dict[str, Any], dismissed_rec_id: Optional
     for c in counters:
         c["status"] = _counter_status(c["queue_count"], c["avg_wait_mins"])
 
+    _sort_tokens(state["tokens"])
     active_tokens = [t for t in state["tokens"] if t["status"] != "Completed"]
     total_queue = sum(c["queue_count"] for c in counters)
     avg_wait = round(sum(c["avg_wait_mins"] for c in counters) / max(1, len(counters)))
@@ -201,8 +224,13 @@ def _recalculate_derived_state(state: Dict[str, Any], dismissed_rec_id: Optional
     state["kpis"]["active_staff_count"] = len(state["staff_roster"])
     state["kpis"]["sla_breach_count"] = max(0, sla_breaches)
 
+    ml_out = None
     if predict_branch_load is not None:
-        ml_out = predict_branch_load(state)
+        try:
+            ml_out = predict_branch_load(state)
+        except Exception:  # never let the ML layer break /state
+            ml_out = None
+    if ml_out:
         state["forecast_4hr"] = ml_out.get("forecast_4hr", state["forecast_4hr"])
         recs = ml_out.get("recommendations", [])
         if dismissed_rec_id:
@@ -271,17 +299,23 @@ def simulate_scenario(scenario: str) -> Dict[str, Any]:
 @app.post("/kiosk/ask")
 def kiosk_ask(req: KioskAskRequest) -> Dict[str, Any]:
     global TOKEN_SEQ
+    if req.segment not in VALID_SEGMENTS:
+        req.segment = "Retail"
     sop_text = load_sop_text()
 
+    rag_result = None
     if process_guest_query is not None:
-        rag_result = process_guest_query(
-            query=req.query,
-            guest_name=req.guest_name,
-            segment=req.segment,
-            sop_text=sop_text,
-            live_state=LIVE_STATE,
-        )
-    else:
+        try:
+            rag_result = process_guest_query(
+                query=req.query,
+                guest_name=req.guest_name,
+                segment=req.segment,
+                sop_text=sop_text,
+                live_state=LIVE_STATE,
+            )
+        except Exception:  # never let the RAG layer break /kiosk/ask
+            rag_result = None
+    if not rag_result:
         rag_result = {
             "is_digital_eligible": "balance" in req.query.lower() or "statement" in req.query.lower(),
             "intent": "General Branch Inquiry",
@@ -322,7 +356,7 @@ def kiosk_ask(req: KioskAskRequest) -> Dict[str, Any]:
         "rag_staff_brief": rag_result.get("rag_staff_brief", req.query),
     }
 
-    LIVE_STATE["tokens"].insert(0, new_token)
+    LIVE_STATE["tokens"].append(new_token)  # _recalculate_derived_state applies priority ordering
     chosen_counter["queue_count"] += 1
     chosen_counter["avg_wait_mins"] += 2
     _recalculate_derived_state(LIVE_STATE)
@@ -347,12 +381,29 @@ def reassign_staff(req: StaffReassignRequest) -> Dict[str, Any]:
     if not target_counter:
         raise HTTPException(status_code=404, detail=f"Counter '{req.new_counter}' not found.")
 
+    if req.new_role not in VALID_ROLES:
+        raise HTTPException(status_code=400, detail=f"Invalid role '{req.new_role}'. Valid: {sorted(VALID_ROLES)}")
+
     staff["current_role"] = req.new_role
     staff["assigned_counter"] = req.new_counter
 
     # Update counter staffing and absorb overflow queue smoothly
     if old_counter and old_counter["id"] != target_counter["id"]:
-        old_counter["role"] = req.new_role if old_counter["queue_count"] <= 2 else old_counter["role"]
+        target_counter["staff_id"] = staff["staff_id"]
+        target_counter["staff_name"] = f"{target_counter['staff_name']} + {staff['name'].split()[0]}"
+        remaining = [s for s in LIVE_STATE["staff_roster"] if s["assigned_counter"] == old_counter["id"]]
+        if remaining:
+            old_counter["staff_id"], old_counter["staff_name"] = remaining[0]["staff_id"], remaining[0]["name"]
+        else:
+            old_counter["staff_id"], old_counter["staff_name"] = "", "Unstaffed"
+            # Unattended guests are re-routed to the next counter of the same role (or stay queued).
+            sibling = next((c for c in LIVE_STATE["counters"] if c["role"] == old_counter["role"] and c["id"] != old_counter["id"] and c.get("staff_id")), None)
+            if sibling and old_counter["queue_count"]:
+                sibling["queue_count"] += old_counter["queue_count"]
+                for t in LIVE_STATE["tokens"]:
+                    if t["assigned_counter"] == old_counter["id"] and t["status"] == "Waiting":
+                        t["assigned_counter"] = sibling["id"]
+                old_counter["queue_count"], old_counter["avg_wait_mins"] = 0, 0
         moved_load = max(0, target_counter["queue_count"] // 2)
         target_counter["queue_count"] = max(1, target_counter["queue_count"] - moved_load)
         target_counter["avg_wait_mins"] = max(4, round(target_counter["avg_wait_mins"] * 0.55))
@@ -377,6 +428,12 @@ def complete_token(req: TokenCompleteRequest) -> Dict[str, Any]:
         if counter:
             counter["queue_count"] = max(0, counter["queue_count"] - 1)
             counter["avg_wait_mins"] = max(2, counter["avg_wait_mins"] - 2)
+            serving = any(t["assigned_counter"] == counter["id"] and t["status"] == "In Service" for t in LIVE_STATE["tokens"])
+            if not serving:
+                waiting = [t for t in LIVE_STATE["tokens"] if t["assigned_counter"] == counter["id"] and t["status"] == "Waiting"]
+                if waiting:
+                    nxt = min(waiting, key=lambda t: (SEGMENT_PRIORITY.get(t["segment"], 2), -t["wait_mins"]))
+                    nxt["status"] = "In Service"
 
     _recalculate_derived_state(LIVE_STATE)
     return LIVE_STATE
