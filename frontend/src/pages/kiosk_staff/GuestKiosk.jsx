@@ -1,11 +1,17 @@
 import React, { useState } from 'react';
 import {
+  AlertCircle,
   ArrowRight,
   Award,
+  Banknote,
+  BookOpen,
+  Building2,
   CheckCircle2,
   Clock,
   Crown,
   FileCheck2,
+  Home,
+  KeyRound,
   MapPin,
   Printer,
   QrCode,
@@ -24,7 +30,7 @@ const SEGMENTS = [
   {
     value: 'Retail',
     label: 'Retail',
-    subtitle: 'Standard · SLA ≤ 15m',
+    subtitle: 'Regular Queue',
     icon: User,
     activeClass: 'border-indigo-600 bg-indigo-50 text-indigo-900 ring-2 ring-indigo-500/20',
     badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
@@ -32,7 +38,7 @@ const SEGMENTS = [
   {
     value: 'Priority',
     label: 'Priority',
-    subtitle: 'Wealth / SME · SLA ≤ 10m',
+    subtitle: 'Wealth & SME Desk',
     icon: Crown,
     activeClass: 'border-amber-500 bg-amber-50 text-amber-900 ring-2 ring-amber-500/20',
     badgeClass: 'bg-amber-100 text-amber-800 border-amber-300',
@@ -40,7 +46,7 @@ const SEGMENTS = [
   {
     value: 'Senior',
     label: 'Senior',
-    subtitle: 'Fast-Track · SLA ≤ 10m',
+    subtitle: 'Fast-Track Care',
     icon: Award,
     activeClass: 'border-emerald-600 bg-emerald-50 text-emerald-900 ring-2 ring-emerald-500/20',
     badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300',
@@ -48,13 +54,13 @@ const SEGMENTS = [
 ];
 
 const QUICK_CHIPS = [
-  { label: 'Check balance & mini statement', category: 'Self-Service' },
-  { label: 'Print my passbook', category: 'Self-Service' },
-  { label: 'Reset ATM PIN / UPI', category: 'Self-Service' },
-  { label: 'Apply for ₹25L home loan', category: 'Advisory' },
-  { label: 'Failed EMI auto-debit dispute', category: 'Dispute' },
-  { label: 'SME vendor GST RTGS', category: 'Corporate' },
-  { label: 'Withdraw ₹60,000 cash', category: 'Teller' },
+  { label: 'Check balance & mini statement', category: 'Self-Service', icon: Smartphone },
+  { label: 'Print my passbook', category: 'Self-Service', icon: BookOpen },
+  { label: 'Reset ATM PIN / UPI', category: 'Self-Service', icon: KeyRound },
+  { label: 'Apply for ₹25L home loan', category: 'Advisory', icon: Home },
+  { label: 'Failed EMI auto-debit dispute', category: 'Dispute', icon: AlertCircle },
+  { label: 'SME vendor GST RTGS', category: 'Corporate', icon: Building2 },
+  { label: 'Withdraw ₹60,000 cash', category: 'Teller', icon: Banknote },
 ];
 
 // Deterministic QR matrix pattern for visual scannable preview
@@ -82,7 +88,7 @@ const QR_PATTERN = [
 
 function ScannableQRGraphic() {
   return (
-    <div className="bg-white p-3 rounded-2xl border-2 border-emerald-200 shadow-sm inline-flex flex-col items-center gap-2">
+    <div className="bg-white p-3.5 rounded-2xl border-2 border-emerald-200 shadow-sm inline-flex flex-col items-center gap-2">
       <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
         <QrCode className="h-3.5 w-3.5" />
         <span>Instant App Launch</span>
@@ -102,7 +108,10 @@ function ScannableQRGraphic() {
           )
         )}
       </svg>
-      <span className="text-[11px] text-slate-500 font-medium">Scan via Camera or Bank App</span>
+      <div className="flex items-center gap-1.5 text-[11px] text-slate-600 font-medium">
+        <Smartphone className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+        <span>Point phone camera here</span>
+      </div>
     </div>
   );
 }
@@ -220,7 +229,7 @@ export default function GuestKiosk({ state, onStateUpdate }) {
                     <Icon className="h-4 w-4 shrink-0" />
                     <div className="min-w-0">
                       <div className="text-xs font-bold leading-tight truncate">{seg.label}</div>
-                      <div className="text-[10px] opacity-75 truncate hidden sm:block">{seg.subtitle}</div>
+                      <div className="text-[11px] opacity-80 truncate">{seg.subtitle}</div>
                     </div>
                   </button>
                 );
@@ -268,9 +277,10 @@ export default function GuestKiosk({ state, onStateUpdate }) {
             </span>
             <span className="text-[11px] text-slate-400">Tap any request for instant AI triage</span>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2.5">
             {QUICK_CHIPS.map((chip) => {
               const isSelected = query === chip.label;
+              const ChipIcon = chip.icon;
               return (
                 <button
                   key={chip.label}
@@ -280,15 +290,20 @@ export default function GuestKiosk({ state, onStateUpdate }) {
                     setQuery(chip.label);
                     handleAsk(chip.label);
                   }}
-                  className={`group px-3 py-1.5 rounded-full text-xs font-medium border transition flex items-center gap-1.5 disabled:opacity-50 ${
+                  className={`group px-3.5 py-2 rounded-full text-xs font-medium border transition flex items-center gap-2 disabled:opacity-50 ${
                     isSelected
                       ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
                       : 'bg-slate-50 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border-slate-200 hover:border-indigo-200'
                   }`}
                 >
+                  <ChipIcon
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      isSelected ? 'text-indigo-100' : 'text-indigo-500 group-hover:text-indigo-600'
+                    }`}
+                  />
                   <span>{chip.label}</span>
                   <span
-                    className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                    className={`text-[10px] px-1.5 py-0.5 rounded-full ${
                       isSelected
                         ? 'bg-indigo-500 text-indigo-100'
                         : 'bg-slate-200/70 text-slate-500 group-hover:bg-indigo-100 group-hover:text-indigo-600'
@@ -312,32 +327,23 @@ export default function GuestKiosk({ state, onStateUpdate }) {
       {/* Dual Outcome Result Cards */}
       {response && response.is_digital_eligible === true && (
         <div className="rounded-2xl border-2 border-emerald-300 bg-gradient-to-br from-emerald-50 via-white to-teal-50 p-6 shadow-md space-y-5">
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-emerald-200/80 pb-4">
-            <div className="flex items-start gap-3.5">
-              <div className="h-12 w-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-sm shrink-0">
-                <Smartphone className="h-6 w-6" />
-              </div>
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-600 text-white uppercase tracking-wide">
-                    <CheckCircle2 className="h-3.5 w-3.5" /> Zero Queue Needed!
-                  </span>
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                    {response.redirect_channel}
-                  </span>
-                </div>
-                <h3 className="text-xl font-bold text-slate-900 mt-1.5">
-                  Instant Self-Service Available
-                </h3>
-                <p className="text-sm text-slate-700 mt-1">{response.reply_text}</p>
-              </div>
+          <div className="flex items-start gap-3.5 border-b border-emerald-200/80 pb-4">
+            <div className="h-12 w-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-sm shrink-0">
+              <Smartphone className="h-6 w-6" />
             </div>
-
-            <div className="bg-emerald-100/80 border border-emerald-300 rounded-xl px-4 py-2.5 text-center shrink-0">
-              <div className="text-2xl font-extrabold text-emerald-800">{deflectedCount}</div>
-              <div className="text-[11px] font-semibold text-emerald-700">
-                Guests Deflected Today
+            <div className="flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-600 text-white uppercase tracking-wide">
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Zero Queue Needed!
+                </span>
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                  {response.redirect_channel}
+                </span>
               </div>
+              <h3 className="text-xl font-bold text-slate-900 mt-1.5">
+                Instant Self-Service Available
+              </h3>
+              <p className="text-sm text-slate-700 mt-1 leading-relaxed">{response.reply_text}</p>
             </div>
           </div>
 
@@ -432,12 +438,18 @@ export default function GuestKiosk({ state, onStateUpdate }) {
               <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 flex items-center justify-center sm:justify-start gap-1">
                 <MapPin className="h-3.5 w-3.5 text-indigo-500" /> Assigned Counter
               </div>
-              <div className="text-2xl font-extrabold text-slate-900 mt-1">
-                {token.assigned_counter}
+              <div className="mt-1 flex items-baseline justify-center sm:justify-start gap-2">
+                <span className="text-2xl font-extrabold text-slate-900">
+                  {matchedCounter?.name || token.assigned_counter}
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 text-xs font-bold">
+                  {token.assigned_counter}
+                </span>
               </div>
               <div className="text-xs font-medium text-indigo-700 mt-1">
-                {response.redirect_channel ||
-                  (matchedCounter ? `${matchedCounter.name} (${matchedCounter.role})` : 'Branch Desk')}
+                {matchedCounter?.role
+                  ? `${matchedCounter.role} Desk`
+                  : response.redirect_channel || 'Branch Desk'}
               </div>
             </div>
 

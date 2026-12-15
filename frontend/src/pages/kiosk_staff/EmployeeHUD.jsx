@@ -5,9 +5,11 @@ import {
   Award,
   Banknote,
   BellRing,
+  BookOpen,
   Briefcase,
   Check,
   CheckCircle,
+  ClipboardCheck,
   Clock,
   Compass,
   Copy,
@@ -15,9 +17,11 @@ import {
   FileText,
   Handshake,
   Headphones,
+  KeyRound,
   Megaphone,
   MonitorSmartphone,
   ShieldAlert,
+  Smartphone,
   Sparkles,
   UserCheck,
   Users,
@@ -83,6 +87,7 @@ const LOBBY_DEFLECTION_SCRIPTS = [
     visitorNeed: 'Balance Inquiry / Mini Statement',
     targetChannel: 'Mobile App or Lobby ATM',
     savesMins: '~18 mins',
+    icon: Smartphone,
     script:
       'Welcome! You can view and download your last 10 transactions in 15 seconds on the Mobile App (Accounts -> Mini Statement) or tap "Mini Statement" at our Self-Service ATM to your left—zero wait needed.',
   },
@@ -91,6 +96,7 @@ const LOBBY_DEFLECTION_SCRIPTS = [
     visitorNeed: 'Passbook Printing & Update',
     targetChannel: 'Automated Passbook Kiosk',
     savesMins: '~16 mins',
+    icon: BookOpen,
     script:
       'Good day! Our Automated Passbook Printer Kiosk right beside the entrance prints updated entries in under 30 seconds without waiting for a Teller counter.',
   },
@@ -99,6 +105,7 @@ const LOBBY_DEFLECTION_SCRIPTS = [
     visitorNeed: 'ATM PIN Reset / UPI Help',
     targetChannel: 'ATM Green PIN / Mobile App',
     savesMins: '~14 mins',
+    icon: KeyRound,
     script:
       'You can reset your ATM PIN or unblock UPI instantly via Mobile Banking (Cards -> Manage PIN) or Green PIN at the lobby ATM—no counter token required.',
   },
@@ -107,6 +114,7 @@ const LOBBY_DEFLECTION_SCRIPTS = [
     visitorNeed: 'Loans, Cash > ₹50k or Disputes',
     targetChannel: 'Self-Service RAG Kiosk (/kiosk)',
     savesMins: 'Prevents Wasted Turns',
+    icon: ClipboardCheck,
     script:
       'Let us verify your required documents at the Self-Service Kiosk first—it checks your PAN/Aadhaar/slips upfront and sends a direct brief to your Priority Counter.',
   },
@@ -264,7 +272,7 @@ export default function EmployeeHUD({ state, onStateUpdate }) {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
           {roster.map((member) => {
             const memberCounter = counters.find((c) => c.id === member.assigned_counter);
             const memberMeta = ROLE_META[member.current_role] || ROLE_META.CSO;
@@ -274,33 +282,37 @@ export default function EmployeeHUD({ state, onStateUpdate }) {
               member.current_role !== member.primary_role ||
               (DEFAULT_HOME_COUNTER[member.staff_id] &&
                 member.assigned_counter !== DEFAULT_HOME_COUNTER[member.staff_id]);
+            const statusDotClass =
+              memberCounter?.status === 'Overloaded'
+                ? 'bg-rose-500'
+                : memberCounter?.status === 'Busy'
+                ? 'bg-amber-500'
+                : 'bg-emerald-500';
 
             return (
               <button
                 key={member.staff_id}
                 type="button"
                 onClick={() => setSelectedStaffId(member.staff_id)}
-                className={`text-left rounded-xl border p-3.5 transition relative ${
+                className={`text-left rounded-xl border px-3.5 py-3 transition relative ${
                   selected
-                    ? 'border-indigo-600 bg-indigo-50/70 ring-2 ring-indigo-500/20 shadow-sm'
+                    ? 'border-indigo-600 bg-indigo-50/80 ring-2 ring-indigo-500/20 shadow-sm'
                     : 'border-slate-200 bg-slate-50/60 hover:bg-white hover:border-slate-300'
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-slate-900 truncate">{member.name}</div>
-                    <div className="text-[11px] text-slate-500 font-medium">
-                      {member.staff_id} · {member.assigned_counter}
-                    </div>
-                  </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-bold text-slate-900 truncate">{member.name}</span>
                   <MemberIcon className={`h-4 w-4 shrink-0 ${memberMeta.accent}`} />
                 </div>
 
-                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
                   <span
                     className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${memberMeta.badge}`}
                   >
                     {member.current_role}
+                  </span>
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    {member.assigned_counter}
                   </span>
                   {shifted && (
                     <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-500 text-white animate-pulse">
@@ -310,17 +322,12 @@ export default function EmployeeHUD({ state, onStateUpdate }) {
                 </div>
 
                 {memberCounter && (
-                  <div className="mt-2.5 pt-2 border-t border-slate-200/80 flex items-center justify-between text-[11px]">
-                    <span className="font-medium text-slate-600">
-                      {memberCounter.queue_count} in queue · {memberCounter.avg_wait_mins}m
+                  <div className="mt-2 flex items-center justify-between text-[11px] text-slate-600">
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      <span className={`h-2 w-2 rounded-full ${statusDotClass}`} />
+                      {memberCounter.queue_count} in queue
                     </span>
-                    <span
-                      className={`px-1.5 py-0.5 rounded font-bold border ${
-                        COUNTER_STATUS_STYLES[memberCounter.status] || COUNTER_STATUS_STYLES.Normal
-                      }`}
-                    >
-                      {memberCounter.status}
-                    </span>
+                    <span className="font-semibold text-slate-500">{memberCounter.status}</span>
                   </div>
                 )}
               </button>
@@ -349,11 +356,10 @@ export default function EmployeeHUD({ state, onStateUpdate }) {
                 </span>
               </div>
               <p className="text-sm sm:text-base font-bold text-slate-900 mt-1">
-                {staffMember.name} reassigned: {staffMember.primary_role} → {staffMember.current_role} at{' '}
-                {staffMember.assigned_counter}
+                {staffMember.name} shifted to {staffMember.assigned_counter} to clear live branch bottleneck
               </p>
               <p className="text-xs text-amber-900/90 mt-0.5">
-                Branch Manager approved cross-skilled load balancing to clear live bottleneck during{' '}
+                Branch Manager approved cross-skilled load balancing during{' '}
                 <strong>{state?.timeline_phase}</strong>.
               </p>
             </div>
@@ -512,6 +518,7 @@ export default function EmployeeHUD({ state, onStateUpdate }) {
               {LOBBY_DEFLECTION_SCRIPTS.map((item) => {
                 const isActive = activeScriptId === item.id;
                 const isCopied = copiedId === item.id;
+                const ScriptIcon = item.icon;
                 return (
                   <button
                     key={item.id}
@@ -525,16 +532,19 @@ export default function EmployeeHUD({ state, onStateUpdate }) {
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-slate-900">{item.visitorNeed}</span>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                          <ScriptIcon className="h-3.5 w-3.5 text-teal-600 shrink-0" />
+                          {item.visitorNeed}
+                        </span>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 shrink-0">
                           {item.savesMins}
                         </span>
                       </div>
-                      <div className="text-[11px] font-medium text-teal-700 mt-1">
+                      <div className="text-[11px] font-medium text-teal-700 mt-1 pl-5">
                         Target: {item.targetChannel}
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-teal-700">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-teal-700 pl-5">
                       {isCopied ? (
                         <>
                           <Check className="h-3.5 w-3.5 text-emerald-600" />
@@ -552,9 +562,10 @@ export default function EmployeeHUD({ state, onStateUpdate }) {
               })}
             </div>
 
-            <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-4 space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-teal-800">
+            <div className="rounded-xl border border-teal-200 border-l-4 border-l-teal-600 bg-teal-50/70 p-4 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-teal-800">
+                  <Megaphone className="h-3.5 w-3.5 text-teal-700" />
                   Spoken Lobby Script · {activeScript.visitorNeed}
                 </span>
                 <span className="text-[11px] font-semibold text-teal-700">
@@ -589,17 +600,25 @@ export default function EmployeeHUD({ state, onStateUpdate }) {
         </div>
 
         {assignedTokens.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-8 text-center space-y-1.5">
-            <Users className="h-7 w-7 text-slate-400 mx-auto" />
-            <p className="text-sm font-semibold text-slate-700">
-              No active tokens waiting at {staffMember?.assigned_counter}
-            </p>
-            <p className="text-xs text-slate-500">
-              {isFloorGreeter
-                ? 'Floor Greeter monitors lobby congestion and deflects routine footfall via scripts above.'
-                : 'New Smart Priority Tokens from /kiosk or cross-counter transfers appear here automatically.'}
-            </p>
-          </div>
+          isFloorGreeter ? (
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 flex items-center justify-between gap-3 text-xs text-slate-600">
+              <span className="inline-flex items-center gap-2 font-medium">
+                <Users className="h-4 w-4 text-teal-600 shrink-0" />
+                Floor Greeter monitors lobby congestion and deflects routine footfall via scripts above.
+              </span>
+              <span className="font-semibold text-slate-500 shrink-0">0 counter tokens</span>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-8 text-center space-y-1.5">
+              <Users className="h-7 w-7 text-slate-400 mx-auto" />
+              <p className="text-sm font-semibold text-slate-700">
+                No active tokens waiting at {staffMember?.assigned_counter}
+              </p>
+              <p className="text-xs text-slate-500">
+                New Smart Priority Tokens from /kiosk or cross-counter transfers appear here automatically.
+              </p>
+            </div>
+          )
         ) : (
           <div className="space-y-3.5">
             {assignedTokens.map((tok, index) => {
@@ -614,63 +633,65 @@ export default function EmployeeHUD({ state, onStateUpdate }) {
                       : 'border-slate-200 bg-white'
                   }`}
                 >
-                  <div className="space-y-2.5 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {index === 0 && (
-                        <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider bg-indigo-600 text-white">
-                          Next Up
-                        </span>
-                      )}
-                      <span className="text-base font-extrabold text-indigo-700">
-                        {tok.token_id}
-                      </span>
-                      <span className="text-base font-bold text-slate-900">{tok.guest_name}</span>
-
-                      {tok.segment === 'Senior' ? (
-                        <span className="inline-flex items-center gap-1 text-xs px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold">
-                          <Award className="h-3.5 w-3.5" /> Senior Fast-Track
-                        </span>
-                      ) : tok.segment === 'Priority' ? (
-                        <span className="inline-flex items-center gap-1 text-xs px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 font-bold">
-                          <Crown className="h-3.5 w-3.5" /> Priority Fast-Track
-                        </span>
-                      ) : (
-                        <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 font-semibold">
-                          Retail
-                        </span>
-                      )}
-
-                      <span
-                        className={`text-xs px-2 py-0.5 rounded-full font-semibold ${
-                          tok.status === 'In Service'
-                            ? 'bg-indigo-100 text-indigo-800'
-                            : 'bg-slate-100 text-slate-600'
-                        }`}
-                      >
-                        {tok.status}
-                      </span>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-slate-600">
-                      <span className="text-slate-800 font-semibold">{tok.intent}</span>
-                      <span
-                        className={`inline-flex items-center gap-1 font-semibold ${
-                          slaWarning ? 'text-rose-600' : 'text-slate-600'
-                        }`}
-                      >
-                        {slaWarning ? (
-                          <AlertTriangle className="h-3.5 w-3.5" />
-                        ) : (
-                          <Clock className="h-3.5 w-3.5" />
+                  <div className="space-y-3 flex-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {index === 0 && (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider bg-indigo-600 text-white">
+                            Next Up
+                          </span>
                         )}
-                        Waiting {tok.wait_mins}m {slaWarning ? '· SLA Risk' : ''}
-                      </span>
+                        <span className="px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-sm font-extrabold text-indigo-700">
+                          {tok.token_id}
+                        </span>
+                        <span className="text-base font-bold text-slate-900">{tok.guest_name}</span>
+
+                        {tok.segment === 'Senior' ? (
+                          <span className="inline-flex items-center gap-1 text-xs px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold">
+                            <Award className="h-3.5 w-3.5" /> Senior Fast-Track
+                          </span>
+                        ) : tok.segment === 'Priority' ? (
+                          <span className="inline-flex items-center gap-1 text-xs px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 font-bold">
+                            <Crown className="h-3.5 w-3.5" /> Priority Fast-Track
+                          </span>
+                        ) : (
+                          <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 font-semibold">
+                            Retail
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2.5 text-xs font-semibold">
+                        <span
+                          className={`px-2 py-0.5 rounded-full ${
+                            tok.status === 'In Service'
+                              ? 'bg-indigo-100 text-indigo-800'
+                              : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {tok.status}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 ${
+                            slaWarning ? 'text-rose-600' : 'text-slate-600'
+                          }`}
+                        >
+                          {slaWarning ? (
+                            <AlertTriangle className="h-3.5 w-3.5" />
+                          ) : (
+                            <Clock className="h-3.5 w-3.5" />
+                          )}
+                          Waiting {tok.wait_mins}m {slaWarning ? '· SLA Risk' : ''}
+                        </span>
+                      </div>
                     </div>
+
+                    <div className="text-sm font-semibold text-slate-800">{tok.intent}</div>
 
                     {/* Dedicated RAG Pre-Read Box */}
-                    <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 flex items-start gap-2.5">
+                    <div className="rounded-xl border border-indigo-200 border-l-4 border-l-indigo-600 bg-indigo-50/75 p-3.5 flex items-start gap-2.5">
                       <FileText className="h-4 w-4 text-indigo-600 shrink-0 mt-0.5" />
-                      <div className="text-xs text-slate-800 leading-relaxed">
+                      <div className="text-sm text-slate-800 leading-relaxed">
                         <span className="font-bold uppercase tracking-wider text-indigo-800 text-[11px] block mb-0.5">
                           RAG Staff Pre-Brief (Verified Upfront)
                         </span>
