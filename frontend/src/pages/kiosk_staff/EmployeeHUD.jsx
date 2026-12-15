@@ -1,15 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
+  ArrowRightLeft,
   Award,
   Banknote,
   BellRing,
-  BookOpen,
   Briefcase,
+  Building2,
   Check,
   CheckCircle,
-  ClipboardCheck,
   Clock,
   Compass,
   Copy,
@@ -19,10 +20,13 @@ import {
   Headphones,
   KeyRound,
   Megaphone,
+  MessageSquareQuote,
   MonitorSmartphone,
+  Printer,
   ShieldAlert,
   Smartphone,
-  Sparkles,
+  Star,
+  User,
   UserCheck,
   Users,
 } from 'lucide-react';
@@ -81,6 +85,14 @@ const SEGMENT_PRIORITY_ORDER = {
   Retail: 1,
 };
 
+const TIMELINE_WINDOWS = [
+  { id: '1-5', label: 'Days 1–5', tag: 'Salary' },
+  { id: '6-10', label: 'Days 6–10', tag: 'EMI' },
+  { id: '11-20', label: 'Days 11–20', tag: 'Advisory' },
+  { id: '21-25', label: 'Days 21–25', tag: 'SME' },
+  { id: '26-31', label: 'Days 26–31', tag: 'Closing' },
+];
+
 const LOBBY_DEFLECTION_SCRIPTS = [
   {
     id: 'mini-statement',
@@ -96,7 +108,7 @@ const LOBBY_DEFLECTION_SCRIPTS = [
     visitorNeed: 'Passbook Printing & Update',
     targetChannel: 'Automated Passbook Kiosk',
     savesMins: '~16 mins',
-    icon: BookOpen,
+    icon: Printer,
     script:
       'Good day! Our Automated Passbook Printer Kiosk right beside the entrance prints updated entries in under 30 seconds without waiting for a Teller counter.',
   },
@@ -114,7 +126,7 @@ const LOBBY_DEFLECTION_SCRIPTS = [
     visitorNeed: 'Loans, Cash > ₹50k or Disputes',
     targetChannel: 'Self-Service RAG Kiosk (/kiosk)',
     savesMins: 'Prevents Wasted Turns',
-    icon: ClipboardCheck,
+    icon: FileText,
     script:
       'Let us verify your required documents at the Self-Service Kiosk first—it checks your PAN/Aadhaar/slips upfront and sends a direct brief to your Priority Counter.',
   },
@@ -122,6 +134,7 @@ const LOBBY_DEFLECTION_SCRIPTS = [
 
 function getPhaseGuidance(timelinePhase = '', activeModifiers = []) {
   const phase = timelinePhase.toLowerCase();
+  let activeWindow = '11-20';
   let headline = 'Standard Lobby Triage & Digital Deflection';
   let instructions = [
     'Greet walk-ins and screen routine passbook/balance requests toward Self-Service Kiosks.',
@@ -129,30 +142,35 @@ function getPhaseGuidance(timelinePhase = '', activeModifiers = []) {
   ];
 
   if (phase.includes('salary') || phase.includes('1-5')) {
+    activeWindow = '1-5';
     headline = 'Days 1–5 Salary & Pension Surge Playbook';
     instructions = [
       'Actively divert mobile-savvy balance, mini-statement, and passbook visitors away from Teller C-1.',
       'Flag Senior Citizen pension guests early so they receive Priority Fast-Track SLA (≤ 10 mins).',
     ];
   } else if (phase.includes('emi') || phase.includes('6-10')) {
+    activeWindow = '6-10';
     headline = 'Days 6–10 EMI, Rent & Bill Cycle Playbook';
     instructions = [
       'Keep CSO queue clear by deflecting routine cheque-book and tax-certificate requests to the Mobile App.',
       'Ensure EMI dispute visitors have Loan ID and SMS bounce alerts ready before reaching Counter 2.',
     ];
   } else if (phase.includes('mid-month') || phase.includes('11-20')) {
+    activeWindow = '11-20';
     headline = 'Days 11–20 Mid-Month Advisory Wave Playbook';
     instructions = [
       'Direct Loan applicants to the RAG Kiosk first so PAN, Aadhaar, and 6-month salary slips are pre-checked.',
       'Buffer Loan Desk wait times during Lunch-Hour Stagger by routing routine queries to self-service.',
     ];
   } else if (phase.includes('sme') || phase.includes('21-25')) {
+    activeWindow = '21-25';
     headline = 'Days 21–25 SME & Commercial Pre-Closing Playbook';
     instructions = [
       'Pre-verify GST certificates and dual-authorization letters for Corporate/SME visitors heading to RM C-4.',
       'Deflect all retail passbook and UPI requests away from physical desks.',
     ];
   } else if (phase.includes('month-end') || phase.includes('26-31')) {
+    activeWindow = '26-31';
     headline = 'Days 26–31 Month-End Closing & Target Rush Playbook';
     instructions = [
       'Enforce strict digital deflection: zero physical counter tokens for balance, mini-statement, or PIN resets.',
@@ -160,7 +178,7 @@ function getPhaseGuidance(timelinePhase = '', activeModifiers = []) {
     ];
   }
 
-  return { headline, instructions, modifiers: activeModifiers };
+  return { activeWindow, headline, instructions, modifiers: activeModifiers };
 }
 
 export default function EmployeeHUD({ state, onStateUpdate }) {
@@ -172,6 +190,7 @@ export default function EmployeeHUD({ state, onStateUpdate }) {
   const [busyId, setBusyId] = useState(null);
   const [activeScriptId, setActiveScriptId] = useState(LOBBY_DEFLECTION_SCRIPTS[0].id);
   const [copiedId, setCopiedId] = useState(null);
+  const [copyToast, setCopyToast] = useState('');
 
   const staffMember = roster.find((s) => s.staff_id === selectedStaffId) || roster[0];
   const assignedCounterObj = counters.find((c) => c.id === staffMember?.assigned_counter);
@@ -225,9 +244,9 @@ export default function EmployeeHUD({ state, onStateUpdate }) {
     }
   };
 
-  const handleUseScript = async (scriptObj) => {
-    setActiveScriptId(scriptObj.id);
+  const triggerCopy = async (scriptObj) => {
     setCopiedId(scriptObj.id);
+    setCopyToast(`Copied script: ${scriptObj.visitorNeed}`);
     if (navigator?.clipboard?.writeText) {
       try {
         await navigator.clipboard.writeText(scriptObj.script);
@@ -238,6 +257,16 @@ export default function EmployeeHUD({ state, onStateUpdate }) {
     setTimeout(() => {
       setCopiedId((prev) => (prev === scriptObj.id ? null : prev));
     }, 2000);
+    setTimeout(() => {
+      setCopyToast((prev) =>
+        prev === `Copied script: ${scriptObj.visitorNeed}` ? '' : prev
+      );
+    }, 2400);
+  };
+
+  const handleUseScript = async (scriptObj) => {
+    setActiveScriptId(scriptObj.id);
+    await triggerCopy(scriptObj);
   };
 
   const currentRoleMeta = ROLE_META[staffMember?.current_role] || ROLE_META.CSO;
@@ -248,7 +277,18 @@ export default function EmployeeHUD({ state, onStateUpdate }) {
     LOBBY_DEFLECTION_SCRIPTS.find((s) => s.id === activeScriptId) || LOBBY_DEFLECTION_SCRIPTS[0];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 relative">
+      {/* Copy Toast */}
+      {copyToast && (
+        <div
+          role="status"
+          className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl bg-slate-900 text-white px-4 py-2.5 text-xs font-semibold shadow-lg border border-emerald-500/40"
+        >
+          <CheckCircle className="h-4 w-4 text-emerald-400 shrink-0" />
+          <span>{copyToast}</span>
+        </div>
+      )}
+
       {/* Staff & Role Switcher */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -375,7 +415,7 @@ export default function EmployeeHUD({ state, onStateUpdate }) {
         </div>
       )}
 
-      {/* Active Role Workspace Summary Bar */}
+      {/* Active Role Workspace Summary Bar + Compact KPI Strip */}
       {staffMember && (
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="flex items-start gap-3.5">
@@ -409,23 +449,44 @@ export default function EmployeeHUD({ state, onStateUpdate }) {
 
           {assignedCounterObj && (
             <div className="grid grid-cols-3 gap-2.5 shrink-0">
-              <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2 text-center">
-                <div className="text-lg font-bold text-slate-900">{assignedCounterObj.queue_count}</div>
-                <div className="text-[11px] text-slate-500">Counter Queue</div>
+              <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 flex items-center gap-2.5">
+                <div className="h-8 w-8 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
+                  <Users className="h-4 w-4" />
+                </div>
+                <div>
+                  <div className="text-base font-bold leading-tight text-slate-900">
+                    {assignedCounterObj.queue_count}
+                  </div>
+                  <div className="text-[11px] text-slate-500">Counter Queue</div>
+                </div>
               </div>
-              <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2 text-center">
-                <div className="text-lg font-bold text-slate-900">{assignedCounterObj.avg_wait_mins}m</div>
-                <div className="text-[11px] text-slate-500">Avg Wait</div>
+
+              <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 flex items-center gap-2.5">
+                <div className="h-8 w-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                  <Clock className="h-4 w-4" />
+                </div>
+                <div>
+                  <div className="text-base font-bold leading-tight text-slate-900">
+                    {assignedCounterObj.avg_wait_mins}m
+                  </div>
+                  <div className="text-[11px] text-slate-500">Avg Wait</div>
+                </div>
               </div>
-              <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2 text-center flex flex-col justify-center">
-                <span
-                  className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
-                    COUNTER_STATUS_STYLES[assignedCounterObj.status] || COUNTER_STATUS_STYLES.Normal
-                  }`}
-                >
-                  {assignedCounterObj.status}
-                </span>
-                <div className="text-[11px] text-slate-500 mt-1">Load Status</div>
+
+              <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 flex items-center gap-2.5">
+                <div className="h-8 w-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                  <Activity className="h-4 w-4" />
+                </div>
+                <div>
+                  <span
+                    className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                      COUNTER_STATUS_STYLES[assignedCounterObj.status] || COUNTER_STATUS_STYLES.Normal
+                    }`}
+                  >
+                    {assignedCounterObj.status}
+                  </span>
+                  <div className="text-[11px] text-slate-500 mt-0.5">Load Status</div>
+                </div>
               </div>
             </div>
           )}
@@ -435,9 +496,9 @@ export default function EmployeeHUD({ state, onStateUpdate }) {
       {/* Special Floor Greeter Mode */}
       {isFloorGreeter && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Left: Overloaded Counters & Phase Guidance */}
-          <div className="lg:col-span-5 space-y-5">
-            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3.5">
+          {/* Left: Floor-Map Counter Congestion Radar & Phase Guidance */}
+          <div className="lg:col-span-6 space-y-5">
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                   <ShieldAlert className="h-4 w-4 text-rose-600" />
@@ -448,57 +509,170 @@ export default function EmployeeHUD({ state, onStateUpdate }) {
                 </span>
               </div>
 
-              <div className="space-y-2.5">
-                {overloadedCounters.map((counter) => (
-                  <div
-                    key={counter.id}
-                    className={`rounded-xl border p-3 flex items-center justify-between gap-3 ${
-                      counter.status === 'Overloaded'
-                        ? 'border-rose-300 bg-rose-50/70'
-                        : counter.status === 'Busy'
-                        ? 'border-amber-300 bg-amber-50/70'
-                        : 'border-slate-200 bg-slate-50/60'
-                    }`}
-                  >
-                    <div>
-                      <div className="text-sm font-bold text-slate-900">
-                        {counter.name} · {counter.role}
-                      </div>
-                      <div className="text-xs text-slate-600">
-                        {counter.staff_name} · {counter.queue_count} waiting · {counter.avg_wait_mins}m wait
-                      </div>
-                    </div>
-                    <span
-                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border shrink-0 ${
-                        COUNTER_STATUS_STYLES[counter.status] || COUNTER_STATUS_STYLES.Normal
+              {/* Floor-map style grid of counter cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {overloadedCounters.map((counter) => {
+                  const CounterIcon = (ROLE_META[counter.role] || ROLE_META.CSO).icon;
+                  const isOverloaded = counter.status === 'Overloaded';
+                  const isBusy = counter.status === 'Busy';
+                  const loadPct = Math.min(100, Math.round(((counter.queue_count || 0) / 10) * 100));
+
+                  const cardBorderClass = isOverloaded
+                    ? 'border-rose-400 bg-rose-50/70 ring-1 ring-rose-300'
+                    : isBusy
+                    ? 'border-amber-300 bg-amber-50/70'
+                    : 'border-emerald-300 bg-emerald-50/50';
+
+                  const barColorClass = isOverloaded
+                    ? 'bg-rose-500'
+                    : isBusy
+                    ? 'bg-amber-500'
+                    : 'bg-emerald-500';
+
+                  const personColorClass = isOverloaded
+                    ? 'text-rose-600'
+                    : isBusy
+                    ? 'text-amber-600'
+                    : 'text-emerald-600';
+
+                  return (
+                    <div
+                      key={counter.id}
+                      className={`rounded-2xl border-2 p-3.5 space-y-2.5 transition ${cardBorderClass} ${
+                        isOverloaded ? 'animate-pulse' : ''
                       }`}
                     >
-                      {counter.status}
-                    </span>
-                  </div>
-                ))}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="h-8 w-8 rounded-xl bg-white border border-slate-200 flex items-center justify-center shrink-0">
+                            <CounterIcon className="h-4 w-4 text-slate-700" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-slate-900 truncate">
+                              {counter.name} · {counter.role}
+                            </div>
+                            <div className="text-[11px] text-slate-600 truncate">
+                              {counter.staff_name} · {counter.queue_count} waiting · {counter.avg_wait_mins}m wait
+                            </div>
+                          </div>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
+                            COUNTER_STATUS_STYLES[counter.status] || COUNTER_STATUS_STYLES.Normal
+                          }`}
+                        >
+                          {counter.status}
+                        </span>
+                      </div>
+
+                      {/* Row of person icons equal to queue_count */}
+                      <div className="flex flex-wrap items-center gap-1 min-h-[18px]">
+                        {Array.from({ length: counter.queue_count || 0 }).map((_, idx) => (
+                          <User key={idx} className={`h-3.5 w-3.5 ${personColorClass}`} />
+                        ))}
+                      </div>
+
+                      {/* Load progress bar */}
+                      <div className="w-full h-1.5 rounded-full bg-white/90 overflow-hidden border border-slate-200/70">
+                        <div
+                          className={`h-full rounded-full transition-all ${barColorClass}`}
+                          style={{ width: `${Math.max(8, loadPct)}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
-            <div className="bg-gradient-to-br from-teal-900 to-slate-900 text-white rounded-2xl p-5 shadow-sm space-y-3">
+            {/* Active Timeline Phase Guidance with Day 1–5 Timeline Strip */}
+            <div className="bg-gradient-to-br from-teal-900 to-slate-900 text-white rounded-2xl p-5 shadow-sm space-y-4">
               <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-teal-300">
                 <Compass className="h-4 w-4" />
                 Active Timeline Phase Guidance
               </div>
+
+              {/* Day 1–5 to 26–31 Timeline Strip */}
+              <div className="grid grid-cols-5 gap-1.5">
+                {TIMELINE_WINDOWS.map((win) => {
+                  const isCurrent = phaseGuidance.activeWindow === win.id;
+                  return (
+                    <div
+                      key={win.id}
+                      className={`rounded-xl px-2 py-1.5 text-center border transition ${
+                        isCurrent
+                          ? 'bg-teal-500 text-slate-950 border-teal-300 font-extrabold shadow-sm'
+                          : 'bg-white/5 text-slate-300 border-white/10'
+                      }`}
+                    >
+                      <div className="text-[10px] leading-tight">{win.label}</div>
+                      <div className="text-[9px] opacity-80 truncate">{win.tag}</div>
+                    </div>
+                  );
+                })}
+              </div>
+
               <h4 className="text-base font-bold">{phaseGuidance.headline}</h4>
-              <ul className="space-y-2 text-xs text-slate-200">
-                {phaseGuidance.instructions.map((tip, i) => (
-                  <li key={i} className="flex items-start gap-2">
-                    <Sparkles className="h-3.5 w-3.5 text-teal-300 shrink-0 mt-0.5" />
-                    <span>{tip}</span>
-                  </li>
-                ))}
+
+              <ul className="space-y-2.5 text-xs text-slate-100">
+                {phaseGuidance.instructions.map((tip, i) => {
+                  const BulletIcon = i === 0 ? ArrowRightLeft : Crown;
+                  return (
+                    <li
+                      key={i}
+                      className="flex items-start gap-2.5 rounded-xl bg-white/10 border border-white/10 px-3 py-2.5"
+                    >
+                      <span className="h-6 w-6 rounded-lg bg-teal-500/25 text-teal-200 flex items-center justify-center shrink-0">
+                        {i === 0 ? (
+                          <BulletIcon className="h-3.5 w-3.5" />
+                        ) : (
+                          <Star className="h-3.5 w-3.5" />
+                        )}
+                      </span>
+                      <span className="leading-relaxed pt-0.5">{tip}</span>
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           </div>
 
-          {/* Right: 1-Click Lobby Deflection Scripts */}
-          <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+          {/* Right: Flow Diagram + 1-Click Lobby Deflection Scripts + Speech Bubble */}
+          <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+            {/* Compact Triage Flow Diagram */}
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-3.5">
+              <div className="flex flex-wrap items-center justify-center sm:justify-between gap-2 text-xs">
+                <div className="inline-flex items-center gap-1.5 rounded-xl bg-white border border-slate-200 px-2.5 py-1.5 font-semibold text-slate-800 shadow-sm">
+                  <User className="h-3.5 w-3.5 text-indigo-600" />
+                  <span>Visitor</span>
+                </div>
+
+                <ArrowRight className="h-4 w-4 text-slate-400 shrink-0" />
+
+                <div className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 text-white px-2.5 py-1.5 font-semibold shadow-sm">
+                  <Megaphone className="h-3.5 w-3.5" />
+                  <span>Floor Greeter</span>
+                </div>
+
+                <ArrowRight className="h-4 w-4 text-slate-400 shrink-0" />
+
+                <div className="flex flex-col sm:flex-row items-center gap-1.5">
+                  <div className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 border border-emerald-300 px-2.5 py-1.5 font-semibold text-emerald-900">
+                    <Smartphone className="h-3.5 w-3.5 text-emerald-600" />
+                    <span>App/Kiosk/ATM</span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-600 text-white">
+                      {state?.kpis?.digital_deflected_count ?? 0} Deflected Today
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-bold text-slate-400">or</span>
+                  <div className="inline-flex items-center gap-1.5 rounded-xl bg-white border border-slate-200 px-2.5 py-1.5 font-semibold text-slate-700">
+                    <Building2 className="h-3.5 w-3.5 text-indigo-600" />
+                    <span>Counter</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div>
                 <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -524,27 +698,35 @@ export default function EmployeeHUD({ state, onStateUpdate }) {
                     key={item.id}
                     type="button"
                     onClick={() => handleUseScript(item)}
-                    className={`text-left rounded-xl border p-3.5 transition flex flex-col justify-between gap-2.5 ${
+                    className={`text-left rounded-2xl border p-4 transition flex flex-col justify-between gap-3 ${
                       isActive
-                        ? 'border-teal-600 bg-teal-50/70 ring-2 ring-teal-500/20'
+                        ? 'border-teal-600 bg-teal-50/70 ring-2 ring-teal-500/20 shadow-sm'
                         : 'border-slate-200 bg-slate-50/70 hover:bg-white hover:border-slate-300'
                     }`}
                   >
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                          <ScriptIcon className="h-3.5 w-3.5 text-teal-600 shrink-0" />
-                          {item.visitorNeed}
-                        </span>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 shrink-0">
-                          {item.savesMins}
-                        </span>
+                    <div className="flex items-start gap-3">
+                      <div
+                        className={`h-11 w-11 rounded-xl flex items-center justify-center shrink-0 ${
+                          isActive
+                            ? 'bg-teal-600 text-white shadow-sm'
+                            : 'bg-white border border-slate-200 text-teal-700'
+                        }`}
+                      >
+                        <ScriptIcon className="h-6 w-6" />
                       </div>
-                      <div className="text-[11px] font-medium text-teal-700 mt-1 pl-5">
-                        Target: {item.targetChannel}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="text-xs font-bold text-slate-900 leading-snug">
+                          {item.visitorNeed}
+                        </div>
+                        <div className="text-[11px] font-medium text-teal-700">
+                          Target: {item.targetChannel}
+                        </div>
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                          <Clock className="h-3 w-3" /> {item.savesMins}
+                        </span>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-teal-700 pl-5">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-teal-700 pt-1 border-t border-slate-200/70">
                       {isCopied ? (
                         <>
                           <Check className="h-3.5 w-3.5 text-emerald-600" />
@@ -562,17 +744,40 @@ export default function EmployeeHUD({ state, onStateUpdate }) {
               })}
             </div>
 
-            <div className="rounded-xl border border-teal-200 border-l-4 border-l-teal-600 bg-teal-50/70 p-4 space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-teal-800">
-                  <Megaphone className="h-3.5 w-3.5 text-teal-700" />
+            {/* Speech-Bubble Component for Selected Spoken Script */}
+            <div className="relative rounded-2xl border-2 border-teal-300 bg-teal-50/75 p-4 space-y-2.5 shadow-sm">
+              {/* Speech bubble tail */}
+              <div
+                className="hidden sm:block absolute -top-2 left-8 h-3.5 w-3.5 rotate-45 bg-teal-50 border-t-2 border-l-2 border-teal-300"
+                aria-hidden="true"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-teal-900">
+                  <MessageSquareQuote className="h-4 w-4 text-teal-700 shrink-0" />
                   Spoken Lobby Script · {activeScript.visitorNeed}
                 </span>
-                <span className="text-[11px] font-semibold text-teal-700">
-                  {activeScript.targetChannel}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-semibold text-teal-700">
+                    {activeScript.targetChannel}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => triggerCopy(activeScript)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-semibold transition"
+                  >
+                    {copiedId === activeScript.id ? (
+                      <>
+                        <Check className="h-3 w-3" /> Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" /> Copy
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
-              <p className="text-sm text-slate-800 leading-relaxed font-medium">
+              <p className="text-sm text-slate-800 leading-relaxed font-medium bg-white/90 rounded-xl border border-teal-200 px-3.5 py-3">
                 “{activeScript.script}”
               </p>
             </div>
@@ -600,25 +805,19 @@ export default function EmployeeHUD({ state, onStateUpdate }) {
         </div>
 
         {assignedTokens.length === 0 ? (
-          isFloorGreeter ? (
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 flex items-center justify-between gap-3 text-xs text-slate-600">
-              <span className="inline-flex items-center gap-2 font-medium">
-                <Users className="h-4 w-4 text-teal-600 shrink-0" />
-                Floor Greeter monitors lobby congestion and deflects routine footfall via scripts above.
-              </span>
-              <span className="font-semibold text-slate-500 shrink-0">0 counter tokens</span>
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 p-8 text-center space-y-2.5">
+            <div className="h-14 w-14 rounded-full bg-slate-200/75 border border-slate-300/60 flex items-center justify-center mx-auto">
+              <Users className="h-6 w-6 text-slate-500" />
             </div>
-          ) : (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-8 text-center space-y-1.5">
-              <Users className="h-7 w-7 text-slate-400 mx-auto" />
-              <p className="text-sm font-semibold text-slate-700">
-                No active tokens waiting at {staffMember?.assigned_counter}
-              </p>
-              <p className="text-xs text-slate-500">
-                New Smart Priority Tokens from /kiosk or cross-counter transfers appear here automatically.
-              </p>
-            </div>
-          )
+            <p className="text-sm font-semibold text-slate-700">
+              No active tokens waiting at {staffMember?.assigned_counter}
+            </p>
+            <p className="text-xs text-slate-500">
+              {isFloorGreeter
+                ? 'Floor Greeter monitors lobby congestion and deflects routine footfall via scripts above.'
+                : 'New Smart Priority Tokens from /kiosk or cross-counter transfers appear here automatically.'}
+            </p>
+          </div>
         ) : (
           <div className="space-y-3.5">
             {assignedTokens.map((tok, index) => {

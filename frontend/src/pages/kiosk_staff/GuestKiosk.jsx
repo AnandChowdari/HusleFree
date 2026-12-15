@@ -1,30 +1,57 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertCircle,
+  ArrowDown,
   ArrowRight,
   Award,
   Banknote,
   BookOpen,
   Building2,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  CreditCard,
   Crown,
+  Database,
   FileCheck2,
+  FileSearch,
+  GitBranch,
+  Globe,
   Home,
   KeyRound,
+  Languages,
+  List,
+  Loader2,
   MapPin,
+  MousePointerClick,
   Printer,
   QrCode,
   RotateCcw,
+  ScanText,
   Send,
   ShieldCheck,
   Smartphone,
   Sparkles,
+  Ticket,
   TicketCheck,
   User,
+  Users,
+  WifiOff,
   Zap,
 } from 'lucide-react';
-import { askKiosk } from '../../api/client';
+import { askKiosk, getConnectionMode } from '../../api/client';
+import {
+  buildFallbackKioskResponse,
+  KIOSK_LANGUAGES,
+  KIOSK_UI_STRINGS,
+  QUICK_REQUEST_TRANSLATIONS,
+  resolveQuickRequestKey,
+} from './translations';
+
+const KIOSK_FONT_STACK =
+  "'Noto Sans', 'Noto Sans Devanagari', 'Noto Sans Telugu', 'Noto Sans Tamil', 'Noto Sans Kannada', 'Noto Sans Malayalam', 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Devanagari', system-ui, -apple-system, sans-serif";
 
 const SEGMENTS = [
   {
@@ -63,6 +90,16 @@ const QUICK_CHIPS = [
   { label: 'Withdraw ₹60,000 cash', category: 'Teller', icon: Banknote },
 ];
 
+const PIPELINE_STEP_ICONS = [
+  ScanText,
+  Database,
+  FileSearch,
+  Activity,
+  GitBranch,
+  Languages,
+  Sparkles,
+];
+
 // Deterministic QR matrix pattern for visual scannable preview
 const QR_PATTERN = [
   '1111111010101111111',
@@ -86,6 +123,138 @@ const QR_PATTERN = [
   '1111111011011011101',
 ];
 
+function waitMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function getRetrievedDocChips(queryText = '') {
+  const q = queryText.toLowerCase();
+  if (q.includes('balance') || q.includes('mini') || q.includes('statement') || q.includes('passbook') || q.includes('pin') || q.includes('upi')) {
+    return ['bank_sop.md', 'Digital Self-Service SOP', 'Green PIN & Kiosk Rules'];
+  }
+  if (q.includes('loan')) {
+    return ['bank_sop.md', 'Home Loan Docs Checklist', 'SLA Escalation Matrix'];
+  }
+  if (q.includes('emi') || q.includes('dispute') || q.includes('nach')) {
+    return ['bank_sop.md', 'EMI & NACH Dispute SOP', 'CSO Triage Rules'];
+  }
+  if (q.includes('sme') || q.includes('gst') || q.includes('rtgs')) {
+    return ['bank_sop.md', 'SME & Dual-Auth SOP', 'RM Priority Routing'];
+  }
+  if (q.includes('cash') || q.includes('withdraw')) {
+    return ['bank_sop.md', 'Cash & PAN >= ₹50K SOP', 'Teller SLA Rules'];
+  }
+  return ['bank_sop.md', 'Counter Triage SOP', 'SLA Priority Matrix'];
+}
+
+function createInitialPipelineSteps() {
+  return PIPELINE_STEP_ICONS.map((_, idx) => ({
+    index: idx,
+    status: 'pending',
+    elapsedSec: null,
+    docs: [],
+  }));
+}
+
+function getStepVisualConfig(response, queryText) {
+  const combined = `${queryText || ''} ${response?.redirect_channel || ''} ${response?.reply_text || ''} ${(
+    response?.redirect_steps || []
+  ).join(' ')}`.toLowerCase();
+
+  if (!response?.is_digital_eligible) {
+    return {
+      mode: 'counter',
+      icons: [Ticket, Users, ShieldCheck],
+      fallbackChips: ['Smart Token', 'Counter Desk', 'Verify Docs'],
+      screenTitle: 'Counter Priority Guide',
+    };
+  }
+  if (combined.includes('passbook') || combined.includes('printer')) {
+    return {
+      mode: 'passbook',
+      icons: [Printer, BookOpen, ShieldCheck],
+      fallbackChips: ['Lobby Kiosk', 'Insert Passbook', 'Print Entries'],
+      screenTitle: 'Passbook Kiosk',
+    };
+  }
+  if (combined.includes('pin') || combined.includes('upi') || combined.includes('card')) {
+    return {
+      mode: 'pin',
+      icons: [KeyRound, CreditCard, ShieldCheck],
+      fallbackChips: ['Mobile Banking', 'Cards', 'Reset PIN'],
+      screenTitle: 'Bank App · Cards',
+    };
+  }
+  if (combined.includes('balance') || combined.includes('mini') || combined.includes('statement')) {
+    return {
+      mode: 'balance',
+      icons: [Smartphone, List, ShieldCheck],
+      fallbackChips: ['Accounts', 'Mini Statement', 'Download PDF'],
+      screenTitle: 'Bank App · Accounts',
+    };
+  }
+  return {
+    mode: 'digital',
+    icons: [Smartphone, MousePointerClick, ShieldCheck],
+    fallbackChips: ['Mobile Banking', 'Services', 'Confirm OTP'],
+    screenTitle: 'Bank Mobile App',
+  };
+}
+
+function extractMenuChips(steps = [], fallbackChips = []) {
+  const arrowStep = steps.find((s) => s.includes('->'));
+  if (arrowStep) {
+    const rawParts = arrowStep
+      .split('->')
+      .map((part) =>
+        part
+          .replace(/^(open|tap|select|choose)\s+/i, '')
+          .replace(/\.$/, '')
+          .trim()
+      )
+      .filter(Boolean);
+    if (rawParts.length >= 2) {
+      return rawParts.slice(0, 3);
+    }
+  }
+  return fallbackChips;
+}
+
+function stripInstructionFromBrief(brief = '') {
+  return brief.replace(/\s*\[System Instruction:[^\]]*\]/gi, '').trim();
+}
+
+function TimerRingBadge() {
+  return (
+    <div className="relative h-9 w-9 flex items-center justify-center shrink-0">
+      <svg viewBox="0 0 36 36" className="h-9 w-9 -rotate-90" aria-hidden="true">
+        <circle
+          cx="18"
+          cy="18"
+          r="15"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="3"
+          className="text-emerald-200"
+        />
+        <circle
+          cx="18"
+          cy="18"
+          r="15"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="3"
+          strokeDasharray="94.2"
+          strokeDashoffset="22"
+          strokeLinecap="round"
+          className="text-emerald-600 animate-pulse"
+        />
+      </svg>
+      <Clock className="h-4 w-4 text-emerald-700 absolute" />
+    </div>
+  );
+}
+
 function ScannableQRGraphic() {
   return (
     <div className="bg-white p-3.5 rounded-2xl border-2 border-emerald-200 shadow-sm inline-flex flex-col items-center gap-2">
@@ -93,21 +262,27 @@ function ScannableQRGraphic() {
         <QrCode className="h-3.5 w-3.5" />
         <span>Instant App Launch</span>
       </div>
-      <svg
-        viewBox="0 0 19 19"
-        className="w-28 h-28 text-slate-900"
-        role="img"
-        aria-label="Mobile Banking QR Code"
-      >
-        <rect width="19" height="19" fill="white" />
-        {QR_PATTERN.map((row, r) =>
-          row.split('').map((cell, c) =>
-            cell === '1' ? (
-              <rect key={`${r}-${c}`} x={c} y={r} width="1" height="1" fill="currentColor" />
-            ) : null
-          )
-        )}
-      </svg>
+      <div className="relative p-1 rounded-xl overflow-hidden bg-white">
+        <svg
+          viewBox="0 0 19 19"
+          className="w-28 h-28 text-slate-900 relative z-0"
+          role="img"
+          aria-label="Mobile Banking QR Code"
+        >
+          <rect width="19" height="19" fill="white" />
+          {QR_PATTERN.map((row, r) =>
+            row.split('').map((cell, c) =>
+              cell === '1' ? (
+                <rect key={`${r}-${c}`} x={c} y={r} width="1" height="1" fill="currentColor" />
+              ) : null
+            )
+          )}
+        </svg>
+        <div
+          className="kiosk-qr-scanline pointer-events-none absolute left-0 right-0 h-1 bg-gradient-to-r from-transparent via-emerald-500 to-transparent shadow-[0_0_8px_rgba(16,185,129,0.8)] z-10"
+          aria-hidden="true"
+        />
+      </div>
       <div className="flex items-center gap-1.5 text-[11px] text-slate-600 font-medium">
         <Smartphone className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
         <span>Point phone camera here</span>
@@ -116,40 +291,277 @@ function ScannableQRGraphic() {
   );
 }
 
+function CssPhoneMockup({ screenTitle, menuChips, activeStepIdx, steps }) {
+  const highlightedChipIdx = Math.min(activeStepIdx, Math.max(0, menuChips.length - 1));
+  const currentStepText = steps[activeStepIdx] || steps[0] || '';
+
+  return (
+    <div className="mx-auto w-52 rounded-[26px] border-[5px] border-slate-900 bg-slate-900 p-1.5 shadow-lg">
+      <div className="mx-auto mb-1.5 h-1.5 w-14 rounded-full bg-slate-700" />
+      <div className="rounded-[18px] bg-gradient-to-b from-emerald-50 via-white to-slate-50 p-3 space-y-2.5">
+        <div className="flex items-center justify-between border-b border-emerald-100 pb-1.5">
+          <span className="text-[10px] font-bold text-emerald-800 truncate">{screenTitle}</span>
+          <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">
+            Tap Path
+          </div>
+          <div className="flex flex-col gap-1.5">
+            {menuChips.map((chip, idx) => {
+              const isHighlighted = idx === highlightedChipIdx;
+              return (
+                <div
+                  key={`${chip}-${idx}`}
+                  className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-all duration-300 ${
+                    isHighlighted
+                      ? 'bg-emerald-600 text-white shadow-sm scale-[1.03]'
+                      : 'bg-white text-slate-600 border border-slate-200'
+                  }`}
+                >
+                  <span className="truncate">{chip}</span>
+                  <ArrowRight
+                    className={`h-3 w-3 shrink-0 ${
+                      isHighlighted ? 'text-emerald-100' : 'text-slate-300'
+                    }`}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="rounded-lg bg-emerald-100/70 border border-emerald-200 px-2 py-1.5 text-[10px] text-emerald-900 leading-snug">
+          <span className="font-bold">Step {activeStepIdx + 1}: </span>
+          <span className="line-clamp-2">{currentStepText}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ResultLanguageSwitcher({ language, onSelectLanguage, isTranslating, label }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 bg-white/90 border border-slate-200 rounded-xl px-2.5 py-1.5">
+      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 mr-1">
+        <Globe className="h-3.5 w-3.5 text-indigo-600" />
+        {isTranslating ? label.translatingOnly : label.resultLanguageLabel}
+      </span>
+      {KIOSK_LANGUAGES.map((lang) => {
+        const active = language === lang.code;
+        return (
+          <button
+            key={lang.code}
+            type="button"
+            disabled={isTranslating}
+            onClick={() => onSelectLanguage(lang.code)}
+            className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition disabled:opacity-60 ${
+              active
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            {lang.nativeName}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function GuestKiosk({ state, onStateUpdate }) {
   const [guestName, setGuestName] = useState('Ananya Sharma');
   const [segment, setSegment] = useState('Retail');
+  const [language, setLanguage] = useState('English');
   const [query, setQuery] = useState('');
+  const [submittedQuery, setSubmittedQuery] = useState('');
   const [response, setResponse] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [translatingOnly, setTranslatingOnly] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [activeStepIdx, setActiveStepIdx] = useState(0);
 
+  // Pipeline tracker state
+  const [trackerVisible, setTrackerVisible] = useState(false);
+  const [trackerCollapsed, setTrackerCollapsed] = useState(false);
+  const [pipelineSteps, setPipelineSteps] = useState(createInitialPipelineSteps);
+  const [totalElapsedSec, setTotalElapsedSec] = useState(0);
+  const [usedFallbackBadge, setUsedFallbackBadge] = useState(false);
+
+  const runIdRef = useRef(0);
   const deflectedCount = state?.kpis?.digital_deflected_count ?? 0;
+  const ui = KIOSK_UI_STRINGS[language] || KIOSK_UI_STRINGS.English;
+
+  useEffect(() => {
+    setActiveStepIdx(0);
+  }, [response]);
+
+  const updateStepAt = (idx, patch) => {
+    setPipelineSteps((prev) =>
+      prev.map((step, i) => (i === idx ? { ...step, ...patch } : step))
+    );
+  };
+
+  const runSequentialStep = async (runId, idx, fnOrDelayMs) => {
+    if (runIdRef.current !== runId) return null;
+    updateStepAt(idx, { status: 'running' });
+    const started = performance.now();
+    let result = null;
+    if (typeof fnOrDelayMs === 'function') {
+      result = await fnOrDelayMs();
+    } else {
+      await waitMs(fnOrDelayMs);
+    }
+    if (runIdRef.current !== runId) return null;
+    const elapsedSec = Math.max(0.1, (performance.now() - started) / 1000);
+    updateStepAt(idx, { status: 'done', elapsedSec: elapsedSec.toFixed(1) });
+    return { result, elapsedSec };
+  };
 
   const handleAsk = async (textToSubmit) => {
     const q = (textToSubmit ?? query).trim();
     if (!q) return;
+
+    const runId = ++runIdRef.current;
+    const currentLang = KIOSK_LANGUAGES.find((l) => l.code === language) || KIOSK_LANGUAGES[0];
+
     setSubmitting(true);
     setErrorMsg('');
+    setResponse(null);
+    setSubmittedQuery(q);
+    setTrackerVisible(true);
+    setTrackerCollapsed(false);
+    setUsedFallbackBadge(false);
+    setTotalElapsedSec(0);
+    setPipelineSteps(createInitialPipelineSteps());
+
+    const pipelineStart = performance.now();
+    let apiResponse = null;
+    let fallbackMode = false;
+
     try {
-      const res = await askKiosk({
-        query: q,
-        guest_name: guestName.trim() || 'Walk-in Guest',
-        segment,
+      // Step 1: Understanding your request
+      await runSequentialStep(runId, 0, 420);
+      if (runIdRef.current !== runId) return;
+
+      // Step 2: RAG: searching bank knowledge base
+      await runSequentialStep(runId, 1, 510);
+      if (runIdRef.current !== runId) return;
+
+      // Step 3: RAG: retrieving matching policies and procedures
+      const matchedDocs = getRetrievedDocChips(q);
+      await runSequentialStep(runId, 2, async () => {
+        await waitMs(560);
+        updateStepAt(2, { docs: matchedDocs });
       });
-      setResponse(res);
-      if (onStateUpdate) await onStateUpdate();
+      if (runIdRef.current !== runId) return;
+
+      // Step 4: Analysing customer segment and live counter load
+      await runSequentialStep(runId, 3, 450);
+      if (runIdRef.current !== runId) return;
+
+      // Step 5: Deciding best route: self-service or counter
+      updateStepAt(4, { status: 'running' });
+      const step5Start = performance.now();
+      try {
+        const systemInstruction = `Respond entirely in ${currentLang.englishName}; keep numbers, app names and the ₹ symbol unchanged`;
+        const outgoingQuery =
+          currentLang.code === 'English' ? q : `${q} [System Instruction: ${systemInstruction}]`;
+
+        const [res] = await Promise.all([
+          askKiosk({
+            query: outgoingQuery,
+            guest_name: guestName.trim() || 'Walk-in Guest',
+            segment,
+            language: currentLang.code,
+            system_instruction: systemInstruction,
+          }),
+          waitMs(460),
+        ]);
+        if (runIdRef.current !== runId) return;
+
+        apiResponse = res;
+        fallbackMode = getConnectionMode() === 'offline-mock';
+        const step5Elapsed = Math.max(0.1, (performance.now() - step5Start) / 1000);
+        updateStepAt(4, { status: 'done', elapsedSec: step5Elapsed.toFixed(1) });
+      } catch {
+        if (runIdRef.current !== runId) return;
+        const step5Elapsed = Math.max(0.1, (performance.now() - step5Start) / 1000);
+        updateStepAt(4, { status: 'error', elapsedSec: step5Elapsed.toFixed(1) });
+        fallbackMode = true;
+        apiResponse = buildFallbackKioskResponse(q, guestName, segment);
+      }
+
+      if (runIdRef.current !== runId) return;
+
+      // Step 6: Translating to your language (skipped if English)
+      if (currentLang.code === 'English') {
+        updateStepAt(5, { status: 'skipped', elapsedSec: null });
+      } else {
+        await runSequentialStep(runId, 5, 480);
+        if (runIdRef.current !== runId) return;
+      }
+
+      // Step 7: AI analysis complete, preparing output
+      await runSequentialStep(runId, 6, 410);
+      if (runIdRef.current !== runId) return;
+
+      const totalSec = Math.max(0.5, (performance.now() - pipelineStart) / 1000);
+      setTotalElapsedSec(Number(totalSec.toFixed(1)));
+      setUsedFallbackBadge(fallbackMode);
+      setResponse(apiResponse);
+      setTrackerCollapsed(true);
+
+      if (onStateUpdate) {
+        await onStateUpdate();
+      }
     } catch {
-      setErrorMsg('Unable to reach kiosk assistant right now. Please try again.');
+      if (runIdRef.current !== runId) return;
+      setErrorMsg('Unable to reach kiosk assistant right now. Showing fallback guidance.');
+      setUsedFallbackBadge(true);
+      setResponse(buildFallbackKioskResponse(q, guestName, segment));
+      setTrackerCollapsed(true);
     } finally {
-      setSubmitting(false);
+      if (runIdRef.current === runId) {
+        setSubmitting(false);
+      }
     }
   };
 
+  // Re-run ONLY Step 6 when switching language on the result card
+  const handleResultLanguageChange = async (nextLang) => {
+    if (nextLang === language || submitting) return;
+    setLanguage(nextLang);
+    if (!response) return;
+
+    setTranslatingOnly(true);
+    const step6Start = performance.now();
+    if (nextLang === 'English') {
+      updateStepAt(5, { status: 'skipped', elapsedSec: null });
+    } else {
+      updateStepAt(5, { status: 'running' });
+      await waitMs(420);
+      const elapsed = Math.max(0.1, (performance.now() - step6Start) / 1000);
+      updateStepAt(5, { status: 'done', elapsedSec: elapsed.toFixed(1) });
+    }
+    setTranslatingOnly(false);
+  };
+
   const handleReset = () => {
+    runIdRef.current += 1;
     setQuery('');
+    setSubmittedQuery('');
     setResponse(null);
     setErrorMsg('');
+    setActiveStepIdx(0);
+    setTrackerVisible(false);
+    setTrackerCollapsed(false);
+    setPipelineSteps(createInitialPipelineSteps());
+    setTotalElapsedSec(0);
+    setUsedFallbackBadge(false);
+    setSubmitting(false);
+    setTranslatingOnly(false);
   };
 
   const token = response?.token_assigned;
@@ -158,8 +570,71 @@ export default function GuestKiosk({ state, onStateUpdate }) {
     : null;
   const activeSegmentMeta = SEGMENTS.find((s) => s.value === (token?.segment || segment)) || SEGMENTS[0];
 
+  // Resolve translated outcome while keeping English entries untouched
+  const displayOutcome = useMemo(() => {
+    if (!response) return null;
+    if (language === 'English') {
+      return {
+        title: response.is_digital_eligible
+          ? ui.instantSelfService
+          : token?.intent || 'Branch Service Request',
+        description: response.reply_text,
+        steps: response.redirect_steps || [],
+        badgeLabel: response.is_digital_eligible ? ui.zeroQueueNeeded : `${token?.segment || segment} Priority`,
+        channelBadge: response.redirect_channel,
+      };
+    }
+
+    const reqKey = resolveQuickRequestKey(submittedQuery || query, Boolean(response.is_digital_eligible));
+    const entry =
+      QUICK_REQUEST_TRANSLATIONS[reqKey]?.[language] ||
+      QUICK_REQUEST_TRANSLATIONS[reqKey]?.English;
+
+    return {
+      title: entry.title,
+      description: entry.description,
+      steps: entry.steps,
+      badgeLabel: entry.badgeLabel,
+      channelBadge: entry.channelBadge,
+    };
+  }, [response, language, submittedQuery, query, token, segment, ui]);
+
+  const visualConfig = useMemo(
+    () => getStepVisualConfig(response, submittedQuery || query),
+    [response, submittedQuery, query]
+  );
+  const redirectSteps = displayOutcome?.steps || [];
+  const menuChips = useMemo(
+    () => extractMenuChips(redirectSteps, visualConfig.fallbackChips),
+    [redirectSteps, visualConfig.fallbackChips]
+  );
+
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
+    <div className="max-w-4xl mx-auto space-y-6" style={{ fontFamily: KIOSK_FONT_STACK }}>
+      <style>{`
+        @keyframes kioskStepReveal {
+          0% { opacity: 0; transform: translateY(8px) scale(0.96); }
+          100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        @keyframes kioskResultSlideIn {
+          0% { opacity: 0; transform: translateY(12px); }
+          100% { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes kioskQrScan {
+          0%, 100% { top: 4px; opacity: 0.45; }
+          50% { top: calc(100% - 8px); opacity: 1; }
+        }
+        .kiosk-step-reveal {
+          animation: kioskStepReveal 420ms ease-out both;
+        }
+        .kiosk-result-reveal {
+          animation: kioskResultSlideIn 380ms ease-out both;
+        }
+        .kiosk-qr-scanline {
+          animation: kioskQrScan 2.4s ease-in-out infinite;
+        }
+      `}</style>
+
       {/* Kiosk Header & Live Deflection Counter */}
       <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-2xl p-5 sm:p-6 text-white shadow-md flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
@@ -235,6 +710,34 @@ export default function GuestKiosk({ state, onStateUpdate }) {
                 );
               })}
             </div>
+          </div>
+        </div>
+
+        {/* Preferred Language Selector Row */}
+        <div className="space-y-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <Globe className="h-3.5 w-3.5 text-indigo-600" />
+            {ui.preferredLanguage}
+          </span>
+          <div className="flex flex-wrap gap-2">
+            {KIOSK_LANGUAGES.map((lang) => {
+              const isSelected = language === lang.code;
+              return (
+                <button
+                  key={lang.code}
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => setLanguage(lang.code)}
+                  className={`rounded-xl border px-3.5 py-2 text-xs font-bold transition disabled:opacity-60 ${
+                    isSelected
+                      ? 'border-indigo-600 bg-indigo-50 text-indigo-900 ring-2 ring-indigo-500/20'
+                      : 'border-slate-200 bg-slate-50/70 hover:bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  {lang.nativeName}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -324,72 +827,321 @@ export default function GuestKiosk({ state, onStateUpdate }) {
         )}
       </div>
 
-      {/* Dual Outcome Result Cards */}
-      {response && response.is_digital_eligible === true && (
-        <div className="rounded-2xl border-2 border-emerald-300 bg-gradient-to-br from-emerald-50 via-white to-teal-50 p-6 shadow-md space-y-5">
-          <div className="flex items-start gap-3.5 border-b border-emerald-200/80 pb-4">
-            <div className="h-12 w-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-sm shrink-0">
-              <Smartphone className="h-6 w-6" />
-            </div>
-            <div className="flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-600 text-white uppercase tracking-wide">
-                  <CheckCircle2 className="h-3.5 w-3.5" /> Zero Queue Needed!
+      {/* Processing Pipeline Tracker (Expanded during analysis, Thin Bar when complete) */}
+      {trackerVisible && (
+        <div className="bg-white rounded-2xl border border-indigo-200 shadow-sm overflow-hidden transition-all">
+          {trackerCollapsed ? (
+            <div className="px-5 py-3 bg-indigo-50/60 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                  {ui.analysedIn} {totalElapsedSec}s ✓
                 </span>
-                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                  {response.redirect_channel}
-                </span>
+                {usedFallbackBadge && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                    <WifiOff className="h-3 w-3" /> {ui.mockFallback}
+                  </span>
+                )}
               </div>
-              <h3 className="text-xl font-bold text-slate-900 mt-1.5">
-                Instant Self-Service Available
-              </h3>
-              <p className="text-sm text-slate-700 mt-1 leading-relaxed">{response.reply_text}</p>
+
+              <button
+                type="button"
+                onClick={() => setTrackerCollapsed(false)}
+                className="text-xs font-semibold text-indigo-700 hover:text-indigo-900 inline-flex items-center gap-1"
+              >
+                <span>{ui.workingTitle}</span>
+                <ChevronDown className="h-3.5 w-3.5" />
+              </button>
             </div>
+          ) : (
+            <div className="p-5 sm:p-6 space-y-4">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="h-9 w-9 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center justify-center">
+                    <Sparkles className="h-4 w-4 text-indigo-600" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                      {ui.workingTitle}
+                    </h3>
+                    <p className="text-[11px] text-slate-500 truncate max-w-md">
+                      “{submittedQuery || query}”
+                    </p>
+                  </div>
+                </div>
+
+                {response && (
+                  <button
+                    type="button"
+                    onClick={() => setTrackerCollapsed(true)}
+                    className="text-xs font-semibold text-slate-500 hover:text-slate-800 inline-flex items-center gap-1"
+                  >
+                    <ChevronUp className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-2.5">
+                {pipelineSteps.map((step, idx) => {
+                  const StepIcon = PIPELINE_STEP_ICONS[idx];
+                  const label = ui.pipelineSteps[idx];
+                  const isRunning = step.status === 'running';
+                  const isDone = step.status === 'done';
+                  const isSkipped = step.status === 'skipped';
+                  const isError = step.status === 'error';
+
+                  return (
+                    <div
+                      key={idx}
+                      className={`rounded-xl border px-3.5 py-2.5 transition flex flex-col gap-2 ${
+                        isRunning
+                          ? 'border-indigo-300 bg-indigo-50/70 animate-pulse'
+                          : isDone
+                          ? 'border-emerald-200 bg-emerald-50/40'
+                          : isError
+                          ? 'border-rose-300 bg-rose-50/70'
+                          : isSkipped
+                          ? 'border-slate-200 bg-slate-50/60 opacity-65'
+                          : 'border-slate-200/80 bg-white opacity-60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className={`h-8 w-8 rounded-full flex items-center justify-center shrink-0 ${
+                              isRunning
+                                ? 'bg-indigo-600 text-white'
+                                : isDone
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : isError
+                                ? 'bg-rose-100 text-rose-700'
+                                : 'bg-slate-100 text-slate-400'
+                            }`}
+                          >
+                            <StepIcon className="h-4 w-4" />
+                          </div>
+                          <span
+                            className={`text-xs sm:text-sm font-semibold truncate ${
+                              isError
+                                ? 'text-rose-800'
+                                : isRunning || isDone
+                                ? 'text-slate-900'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {idx + 1}. {label}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          {isRunning && (
+                            <Loader2 className="h-4 w-4 text-indigo-600 animate-spin" />
+                          )}
+                          {isDone && (
+                            <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700">
+                              <span>{step.elapsedSec}s</span>
+                              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                            </span>
+                          )}
+                          {isSkipped && (
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-200/70 text-slate-600">
+                              {ui.skipped}
+                            </span>
+                          )}
+                          {isError && (
+                            <span className="inline-flex items-center gap-1 text-xs font-bold text-rose-600">
+                              <AlertCircle className="h-4 w-4 text-rose-600" />
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {idx === 2 && step.docs && step.docs.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pl-11">
+                          {step.docs.map((doc) => (
+                            <span
+                              key={doc}
+                              className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-white border border-emerald-200 text-emerald-800"
+                            >
+                              {doc}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Dual Outcome Result Cards */}
+      {response && response.is_digital_eligible === true && displayOutcome && (
+        <div className="kiosk-result-reveal rounded-2xl border-2 border-emerald-300 bg-gradient-to-br from-emerald-50 via-white to-teal-50 p-5 sm:p-6 shadow-md space-y-6">
+          <div className="flex flex-col gap-3 border-b border-emerald-200/80 pb-4">
+            <div className="flex items-start gap-3.5">
+              <div className="h-12 w-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-sm shrink-0">
+                <Smartphone className="h-6 w-6" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-600 text-white uppercase tracking-wide">
+                    <CheckCircle2 className="h-3.5 w-3.5" /> {displayOutcome.badgeLabel}
+                  </span>
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    {displayOutcome.channelBadge}
+                  </span>
+                  {usedFallbackBadge && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-300">
+                      <WifiOff className="h-3 w-3" /> {ui.mockFallback}
+                    </span>
+                  )}
+                </div>
+                <h3 className="text-xl font-bold text-slate-900 mt-1.5">
+                  {displayOutcome.title}
+                </h3>
+                <p className="text-sm text-slate-700 mt-1 leading-relaxed">
+                  {displayOutcome.description}
+                </p>
+              </div>
+            </div>
+
+            <ResultLanguageSwitcher
+              language={language}
+              onSelectLanguage={handleResultLanguageChange}
+              isTranslating={translatingOnly}
+              label={ui}
+            />
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
-            <div className="md:col-span-8 space-y-3">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-800">
-                Complete in Under 60 Seconds
-              </h4>
-              <ol className="space-y-2.5">
-                {(response.redirect_steps || []).map((step, idx) => (
-                  <li
-                    key={idx}
-                    className="flex items-start gap-3 bg-white/90 border border-emerald-200/80 rounded-xl px-3.5 py-2.5 text-sm text-slate-800 shadow-sm"
-                  >
-                    <span className="h-6 w-6 rounded-full bg-emerald-600 text-white text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
-                      {idx + 1}
-                    </span>
-                    <span className="leading-snug">{step}</span>
-                  </li>
-                ))}
-              </ol>
+          {/* Visual Step Flow + CSS Phone Mockup + Scannable QR */}
+          <div className="space-y-4">
+            <div className="flex items-center gap-3">
+              <TimerRingBadge />
+              <div>
+                <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-800">
+                  {ui.completeIn60}
+                </h4>
+                <p className="text-[11px] text-emerald-700">{ui.tapPreviewHint}</p>
+              </div>
             </div>
 
-            <div className="md:col-span-4 flex justify-center md:justify-end">
-              <ScannableQRGraphic />
+            {/* Horizontal Stepper (Vertical on Mobile) */}
+            <div className="rounded-2xl bg-white/85 border border-emerald-200/80 p-4 sm:p-5 shadow-sm">
+              <div className="flex flex-col md:flex-row md:items-start gap-3 md:gap-2">
+                {redirectSteps.map((step, idx) => {
+                  const StepIcon = visualConfig.icons[idx] || ShieldCheck;
+                  const isActive = activeStepIdx === idx;
+                  return (
+                    <React.Fragment key={idx}>
+                      <button
+                        type="button"
+                        onMouseEnter={() => setActiveStepIdx(idx)}
+                        onFocus={() => setActiveStepIdx(idx)}
+                        onClick={() => setActiveStepIdx(idx)}
+                        style={{ animationDelay: `${idx * 120}ms` }}
+                        className={`kiosk-step-reveal flex-1 flex md:flex-col items-center md:text-center gap-3 md:gap-2.5 p-2.5 rounded-xl transition cursor-pointer text-left ${
+                          isActive
+                            ? 'bg-emerald-50/90 ring-2 ring-emerald-500/40 shadow-sm'
+                            : 'hover:bg-emerald-50/50'
+                        }`}
+                      >
+                        <div
+                          className={`relative h-12 w-12 rounded-full flex items-center justify-center shrink-0 transition-transform duration-200 ${
+                            isActive
+                              ? 'bg-emerald-600 text-white scale-110 shadow-md'
+                              : 'bg-emerald-100 text-emerald-700 border-2 border-emerald-300'
+                          }`}
+                        >
+                          <StepIcon className="h-5 w-5" />
+                          <span
+                            className={`absolute -top-1 -right-1 h-5 w-5 rounded-full text-[10px] font-extrabold flex items-center justify-center border ${
+                              isActive
+                                ? 'bg-slate-900 text-white border-white'
+                                : 'bg-white text-emerald-800 border-emerald-300'
+                            }`}
+                          >
+                            {idx + 1}
+                          </span>
+                        </div>
+                        <span className="text-xs sm:text-sm font-medium text-slate-800 leading-snug">
+                          {step}
+                        </span>
+                      </button>
+
+                      <div className="flex md:flex-col items-center justify-center md:pt-5 px-4 md:px-0 shrink-0">
+                        <div className="hidden md:flex items-center gap-1 text-emerald-400">
+                          <span className="w-5 border-t-2 border-dashed border-emerald-300" />
+                          <ArrowRight className="h-4 w-4 text-emerald-500 shrink-0" />
+                          <span className="w-5 border-t-2 border-dashed border-emerald-300" />
+                        </div>
+                        <div className="flex md:hidden items-center gap-1 text-emerald-500 pl-4">
+                          <span className="h-4 border-l-2 border-dashed border-emerald-300" />
+                          <ArrowDown className="h-3.5 w-3.5 text-emerald-500" />
+                        </div>
+                      </div>
+                    </React.Fragment>
+                  );
+                })}
+
+                {/* Final Node: Done */}
+                <div
+                  style={{ animationDelay: `${redirectSteps.length * 120}ms` }}
+                  className="kiosk-step-reveal flex md:flex-col items-center md:text-center gap-3 md:gap-2.5 p-2.5 shrink-0"
+                >
+                  <div className="h-12 w-12 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow-md ring-4 ring-emerald-100">
+                    <CheckCircle2 className="h-6 w-6" />
+                  </div>
+                  <span className="text-xs sm:text-sm font-bold text-emerald-800">{ui.done}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* CSS Phone Mockup + QR Card Side-by-Side */}
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-center pt-1">
+              <div className="md:col-span-7 flex flex-col sm:flex-row items-center gap-4 bg-white/80 border border-emerald-200/80 rounded-2xl p-4 shadow-sm">
+                <CssPhoneMockup
+                  screenTitle={visualConfig.screenTitle}
+                  menuChips={menuChips}
+                  activeStepIdx={activeStepIdx}
+                  steps={redirectSteps}
+                />
+                <div className="space-y-2 text-center sm:text-left">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                    {ui.interactivePreview}
+                  </span>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {ui.interactivePreviewDesc}
+                  </p>
+                </div>
+              </div>
+
+              <div className="md:col-span-5 flex justify-center md:justify-end">
+                <ScannableQRGraphic />
+              </div>
             </div>
           </div>
 
           <div className="flex items-center justify-between pt-2 border-t border-emerald-200/70">
             <span className="text-xs text-emerald-800 font-medium flex items-center gap-1.5">
               <ShieldCheck className="h-4 w-4 text-emerald-600" />
-              No physical counter token required · Zero branch wait time
+              {ui.noTokenNeeded}
             </span>
             <button
               type="button"
               onClick={handleReset}
               className="text-xs font-semibold text-emerald-700 hover:text-emerald-900 flex items-center gap-1"
             >
-              <RotateCcw className="h-3.5 w-3.5" /> New Request
+              <RotateCcw className="h-3.5 w-3.5" /> {ui.newRequest}
             </button>
           </div>
         </div>
       )}
 
-      {response && response.is_digital_eligible === false && token && (
-        <div className="bg-white rounded-2xl border-2 border-indigo-300 shadow-lg overflow-hidden">
+      {response && response.is_digital_eligible === false && token && displayOutcome && (
+        <div className="kiosk-result-reveal bg-white rounded-2xl border-2 border-indigo-300 shadow-lg overflow-hidden">
           {/* Printable Pass Top Header */}
           <div className="bg-indigo-600 text-white px-6 py-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
@@ -398,15 +1150,20 @@ export default function GuestKiosk({ state, onStateUpdate }) {
               </div>
               <div>
                 <div className="text-xs font-semibold uppercase tracking-wider text-indigo-100">
-                  Smart Priority Token Pass · {state?.branch_info?.branch_id || 'BR-04'}
+                  {ui.smartTokenPass} · {state?.branch_info?.branch_id || 'BR-04'}
                 </div>
                 <h3 className="text-lg font-bold leading-tight">
-                  {token.guest_name} — {token.intent}
+                  {token.guest_name} — {language === 'English' ? token.intent : displayOutcome.title}
                 </h3>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {usedFallbackBadge && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                  <WifiOff className="h-3 w-3" /> {ui.mockFallback}
+                </span>
+              )}
               <span
                 className={`px-3 py-1 rounded-full text-xs font-bold border ${activeSegmentMeta.badgeClass}`}
               >
@@ -417,16 +1174,26 @@ export default function GuestKiosk({ state, onStateUpdate }) {
                 onClick={() => window.print()}
                 className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1.5 transition"
               >
-                <Printer className="h-3.5 w-3.5" /> Print Pass
+                <Printer className="h-3.5 w-3.5" /> {ui.printPass}
               </button>
             </div>
+          </div>
+
+          {/* Result Language Switcher Bar */}
+          <div className="px-6 py-2.5 bg-indigo-50/60 border-b border-indigo-100">
+            <ResultLanguageSwitcher
+              language={language}
+              onSelectLanguage={handleResultLanguageChange}
+              isTranslating={translatingOnly}
+              label={ui}
+            />
           </div>
 
           {/* Ticket Stub Key Stats */}
           <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-dashed divide-slate-300 bg-slate-50/70 border-b border-dashed border-slate-300">
             <div className="p-5 text-center sm:text-left">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                Token Number
+                {ui.tokenNumber}
               </div>
               <div className="text-4xl font-black tracking-tight text-indigo-700 mt-1">
                 {token.token_id}
@@ -436,7 +1203,7 @@ export default function GuestKiosk({ state, onStateUpdate }) {
 
             <div className="p-5 text-center sm:text-left">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 flex items-center justify-center sm:justify-start gap-1">
-                <MapPin className="h-3.5 w-3.5 text-indigo-500" /> Assigned Counter
+                <MapPin className="h-3.5 w-3.5 text-indigo-500" /> {ui.assignedCounter}
               </div>
               <div className="mt-1 flex items-baseline justify-center sm:justify-start gap-2">
                 <span className="text-2xl font-extrabold text-slate-900">
@@ -449,16 +1216,17 @@ export default function GuestKiosk({ state, onStateUpdate }) {
               <div className="text-xs font-medium text-indigo-700 mt-1">
                 {matchedCounter?.role
                   ? `${matchedCounter.role} Desk`
-                  : response.redirect_channel || 'Branch Desk'}
+                  : displayOutcome.channelBadge || 'Branch Desk'}
               </div>
             </div>
 
             <div className="p-5 text-center sm:text-left">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 flex items-center justify-center sm:justify-start gap-1">
-                <Clock className="h-3.5 w-3.5 text-indigo-500" /> Estimated Wait
+                <Clock className="h-3.5 w-3.5 text-indigo-500" /> {ui.estimatedWait}
               </div>
               <div className="text-3xl font-extrabold text-slate-900 mt-1">
-                ~{token.wait_mins} <span className="text-base font-semibold text-slate-500">mins</span>
+                ~{token.wait_mins}{' '}
+                <span className="text-base font-semibold text-slate-500">{ui.mins}</span>
               </div>
               <div className="text-xs text-slate-500 mt-1">
                 {matchedCounter?.staff_name
@@ -470,25 +1238,29 @@ export default function GuestKiosk({ state, onStateUpdate }) {
 
           {/* Counter Directions & Staff RAG Pre-Read Confirmation */}
           <div className="p-6 space-y-5">
-            <p className="text-sm font-medium text-slate-800">{response.reply_text}</p>
+            <p className="text-sm font-medium text-slate-800">{displayOutcome.description}</p>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2.5">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                  <ArrowRight className="h-3.5 w-3.5 text-indigo-600" /> Counter Directions & Checklist
+                  <ArrowRight className="h-3.5 w-3.5 text-indigo-600" /> {ui.directionsTitle}
                 </h4>
                 <ol className="space-y-2">
-                  {(response.redirect_steps || []).map((step, idx) => (
-                    <li
-                      key={idx}
-                      className="flex items-start gap-2.5 text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2"
-                    >
-                      <span className="h-5 w-5 rounded-full bg-indigo-100 text-indigo-700 text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
-                        {idx + 1}
-                      </span>
-                      <span>{step}</span>
-                    </li>
-                  ))}
+                  {redirectSteps.map((step, idx) => {
+                    const StepIcon = visualConfig.icons[idx] || ShieldCheck;
+                    return (
+                      <li
+                        key={idx}
+                        style={{ animationDelay: `${idx * 100}ms` }}
+                        className="kiosk-step-reveal flex items-start gap-3 text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5"
+                      >
+                        <span className="h-7 w-7 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0 mt-0.5">
+                          <StepIcon className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="leading-snug">{step}</span>
+                      </li>
+                    );
+                  })}
                 </ol>
               </div>
 
@@ -496,15 +1268,13 @@ export default function GuestKiosk({ state, onStateUpdate }) {
                 <div>
                   <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-800">
                     <FileCheck2 className="h-4 w-4 text-emerald-600" />
-                    Staff Pre-Brief Synced to {token.assigned_counter}
+                    {ui.staffBriefSynced} {token.assigned_counter}
                   </div>
-                  <p className="text-xs text-emerald-900/80 mt-1">
-                    Your counter officer has already received your request summary & document checklist on their HUD—no need to repeat yourself!
-                  </p>
+                  <p className="text-xs text-emerald-900/80 mt-1">{ui.staffBriefDesc}</p>
                 </div>
                 <div className="bg-white border border-emerald-200 rounded-lg p-3 text-xs text-slate-700 leading-relaxed">
-                  <span className="font-semibold text-slate-900">Synced RAG Brief: </span>
-                  {token.rag_staff_brief}
+                  <span className="font-semibold text-slate-900">{ui.syncedBriefLabel} </span>
+                  {stripInstructionFromBrief(token.rag_staff_brief)}
                 </div>
               </div>
             </div>
@@ -518,7 +1288,7 @@ export default function GuestKiosk({ state, onStateUpdate }) {
                 onClick={handleReset}
                 className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 flex items-center gap-1"
               >
-                <RotateCcw className="h-3.5 w-3.5" /> Serve Next Guest
+                <RotateCcw className="h-3.5 w-3.5" /> {ui.serveNextGuest}
               </button>
             </div>
           </div>
